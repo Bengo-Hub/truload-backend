@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using TruLoad.Backend.Authorization.Attributes;
 using TruLoad.Backend.DTOs.User;
 using TruLoad.Backend.Models.Identity;
+using TruLoad.Backend.Services.Background;
 using TruLoad.Backend.Services.Interfaces;
 
 namespace TruLoad.Controllers;
@@ -18,17 +19,39 @@ public class RolesController : ControllerBase
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly ILogger<RolesController> _logger;
     private readonly IPermissionService _permissionService;
+    private readonly IRoleSyncTrigger _roleSync;
 
     public RolesController(
         RoleManager<ApplicationRole> roleManager,
         UserManager<ApplicationUser> userManager,
         ILogger<RolesController> logger,
-        IPermissionService permissionService)
+        IPermissionService permissionService,
+        IRoleSyncTrigger roleSync)
     {
         _roleManager = roleManager;
         _userManager = userManager;
         _logger = logger;
         _permissionService = permissionService;
+        _roleSync = roleSync;
+    }
+
+    /// <summary>
+    /// Read-only clean-up report: active roles nobody holds that RoleSeeder did not create. System
+    /// roles are left out. Nothing is deleted; a role is removed with DELETE {id} after review.
+    /// </summary>
+    [HttpGet("unused")]
+    [HasPermission("system.manage_roles")]
+    [ProducesResponseType(typeof(IEnumerable<RoleDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<RoleDto>>> GetUnused()
+    {
+        var roles = await _roleManager.Roles.Where(r => !r.IsSystemRole && r.DeletedAt == null).ToListAsync();
+        var unused = new List<ApplicationRole>();
+        foreach (var role in roles.Where(r => r.Name != null && !SsoRoleCatalogue.SeededRoleCodes.Contains(r.Code)).OrderBy(r => r.Name))
+        {
+            if ((await _userManager.GetUsersInRoleAsync(role.Name!)).Count == 0)
+                unused.Add(role);
+        }
+        return Ok(unused.Select(MapToDto));
     }
 
     [HttpGet("{id:guid}")]
@@ -107,6 +130,7 @@ public class RolesController : ControllerBase
         }
 
         _logger.LogInformation("Role created: {RoleId}, Name: {Name}", role.Id, role.Name);
+        _roleSync.Trigger();
         return CreatedAtAction(nameof(GetById), new { id = role.Id }, MapToDto(role));
     }
 
@@ -159,6 +183,7 @@ public class RolesController : ControllerBase
         }
 
         _logger.LogInformation("Role updated: {RoleId}", role.Id);
+        _roleSync.Trigger();
         return Ok(MapToDto(role));
     }
 
@@ -181,6 +206,7 @@ public class RolesController : ControllerBase
         }
 
         _logger.LogInformation("Role deleted: {RoleId}", id);
+        _roleSync.Trigger();
         return NoContent();
     }
 
@@ -251,6 +277,7 @@ public class RolesController : ControllerBase
         {
             await _permissionService.SetRolePermissionsAsync(id, desiredIds);
             _logger.LogInformation("Permissions set for role {RoleId}: {PermissionIds}", id, string.Join(", ", desiredIds));
+            _roleSync.Trigger();
 
             // Return updated permissions
             var permissions = await _permissionService.GetPermissionsForRoleAsync(id);
@@ -291,6 +318,7 @@ public class RolesController : ControllerBase
         {
             await _permissionService.RemovePermissionsFromRoleAsync(id, new[] { permissionId });
             _logger.LogInformation("Permission {PermissionId} removed from role {RoleId}", permissionId, id);
+            _roleSync.Trigger();
             return NoContent();
         }
         catch (Exception ex)

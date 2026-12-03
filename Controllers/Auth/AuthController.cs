@@ -17,6 +17,8 @@ using TruLoad.Backend.Services.Interfaces.Auth;
 using TruLoad.Backend.Services.Interfaces.Shared;
 using TruLoad.Backend.Services.Interfaces.System;
 using TruLoad.Backend.Repositories.UserManagement.Interfaces;
+using Microsoft.EntityFrameworkCore;
+using TruLoad.Backend.Services.Background;
 
 namespace TruLoad.Backend.Controllers;
 
@@ -1079,6 +1081,11 @@ public class AuthController : ControllerBase
             }
         }
 
+        // SSO roles that stand for TruLoad roles (truload_station_manager and so on, pushed to auth by
+        // RoleSyncService) give the matching TruLoad role. Additive only: a role taken away in TruLoad
+        // comes back only while the SSO role is still held, and nothing here removes a role.
+        await GrantSsoMappedRolesAsync(user, ssoPrincipal);
+
         // 5. Issue short-lived SSO exchange token (station selection required before full session).
         // Embeds the RESOLVED org (may differ from user.OrganizationId for a platform owner) so
         // SelectStation looks up stations for the org actually being accessed, without mutating
@@ -1250,6 +1257,45 @@ public class AuthController : ControllerBase
     /// Fetches and caches JWKS from auth-api, then validates the SSO token.
     /// JWKS is cached for 24 hours.
     /// </summary>
+    /// <summary>
+    /// Grants the active, non-system TruLoad roles named by the SSO token's truload_* roles
+    /// (SsoRoleCatalogue.FromSsoCode). SUPERUSER and MIDDLEWARE_SERVICE can never be granted this way.
+    /// A failure is logged and never blocks the sign-in.
+    /// </summary>
+    private async Task GrantSsoMappedRolesAsync(ApplicationUser user, ClaimsPrincipal ssoPrincipal)
+    {
+        var codes = ssoPrincipal.FindAll(ClaimTypes.Role).Concat(ssoPrincipal.FindAll("roles"))
+            .Select(c => SsoRoleCatalogue.FromSsoCode(c.Value))
+            .Where(c => c != null)
+            .Select(c => c!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (codes.Count == 0)
+            return;
+        try
+        {
+            var roles = await _roleManager.Roles
+                .Where(r => r.IsActive && !r.IsSystemRole && r.DeletedAt == null && codes.Contains(r.Code.ToUpper()))
+                .ToListAsync();
+            foreach (var role in roles)
+            {
+                if (role.Name == null || SsoRoleCatalogue.NotPushed.Contains(role.Code)
+                    || await _userManager.IsInRoleAsync(user, role.Name))
+                    continue;
+                var result = await _userManager.AddToRoleAsync(user, role.Name);
+                if (result.Succeeded)
+                    _logger.LogInformation("Granted TruLoad role {Role} to {Email} from their SSO roles", role.Code, user.Email);
+                else
+                    _logger.LogWarning("Could not grant TruLoad role {Role} to {Email}: {Errors}", role.Code, user.Email,
+                        string.Join(", ", result.Errors.Select(e => e.Description)));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SSO role mapping failed for {Email}; sign-in continues", user.Email);
+        }
+    }
+
     private async Task<ClaimsPrincipal?> ValidateSsoTokenAsync(string token)
     {
         var jwksUrl = _configuration["Auth:JwksUrl"];

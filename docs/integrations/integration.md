@@ -96,6 +96,22 @@ See `Organization.BillingMode` and `Organization.IsDemo` in the ERD for configur
 
 ---
 
+## Role Sync to the SSO (auth-api, 2026-12-03)
+
+TruLoad owns its roles and permissions; auth-api keeps a copy so the SSO Team screen can offer TruLoad roles (it showed "No role is set up for this service yet" before this).
+
+**Push.** `Services/Background/RoleSyncService.cs` (a hosted service) sends the whole catalogue to `POST {Auth:BaseUrl}/api/v1/s2s/roles/sync` with `X-API-Key: INTERNAL_SERVICE_KEY` (falls back to `Auth:SsoIssuer` when `Auth:BaseUrl` is empty):
+- once at startup, in the background (startup never waits), and
+- after every role change: `RolesController` create, update, delete, set permissions and remove a permission call `IRoleSyncTrigger.Trigger()`. Triggers that arrive while a sync runs collapse into one more sync.
+
+Each push carries every active, non-deleted role as `truload_<lower-case code>` (STATION_MANAGER becomes `truload_station_manager`), scope `truload`, its permission codes, and `customer: true` for TRANSPORTER_ADMIN, TRANSPORTER_MANAGER and TRANSPORTER_VIEWER. SUPERUSER (granted only from the `is_platform_owner` claim) and MIDDLEWARE_SERVICE (a machine account) are never pushed. The body is the same for the same catalogue, so pushes are idempotent. Failures retry with exponential backoff and equal jitter (6 attempts, 15 s per call, delays from 2 s capped at 2 minutes); 408, 429, 5xx and transport errors are retried, other 4xx are not; then an error log, and the next start or role change tries again.
+
+**Sign-in.** `AuthController.SsoExchange` gives a user the TruLoad role each `truload_*` SSO role stands for (`SsoRoleCatalogue.FromSsoCode`), when that role is active and not a system role. It only adds: a role removed in TruLoad is not removed by sign-in, and nothing here removes a role. A failure is logged and never blocks sign-in.
+
+**Unused roles.** `GET /api/v1/user-management/roles/unused` (`system.manage_roles`) is a read-only report of active roles nobody holds that `RoleSeeder` did not create. Nothing is deleted.
+
+---
+
 ## Notifications Service Integration
 
 ### Overview

@@ -551,6 +551,14 @@ builder.Services.AddHostedService<TruLoad.Backend.Services.Background.Subscripti
 // NATS-driven codevertex-demo auth persona sync (commercial weighing operator/finance demo staff)
 builder.Services.AddHostedService<TruLoad.Backend.Services.Background.AuthDemoSyncService>();
 
+// Role catalogue sync to auth-api (POST /api/v1/s2s/roles/sync): at startup in the background and
+// after every role change (RolesController triggers it), with bounded retries.
+builder.Services.AddSingleton<TruLoad.Backend.Services.Background.RoleSyncTrigger>();
+builder.Services.AddSingleton<TruLoad.Backend.Services.Background.IRoleSyncTrigger>(sp =>
+    sp.GetRequiredService<TruLoad.Backend.Services.Background.RoleSyncTrigger>());
+builder.Services.AddHttpClient(nameof(TruLoad.Backend.Services.Background.RoleSyncService));
+builder.Services.AddHostedService<TruLoad.Backend.Services.Background.RoleSyncService>();
+
 // KeNHA & NTSA integration services
 builder.Services.AddHttpClient<IKeNHAService, KeNHAService>(c =>
     c.Timeout = TimeSpan.FromSeconds(15));
