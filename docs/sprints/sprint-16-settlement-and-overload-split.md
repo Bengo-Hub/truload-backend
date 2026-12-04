@@ -37,7 +37,19 @@ Started 4 Dec 2026. Source: KURA review meeting of 15 Jul 2026 (actions 2 and 3)
 - Reports grouped days by UTC date; station performance used UTC dates and loaded every row.
 - Axle violations and the axle overload report loaded every row or every id into memory.
 
+## Monitoring and evidence for the contract KPIs
+
+| Item | Where |
+|---|---|
+| Server decision time stored on every weighing (`decision_ms`) for the under one second KPI | `WeighingService.CalculateComplianceAsync` |
+| Availability heartbeat every five minutes on each database (`service_heartbeats`, 400 days kept) | `Services/BackgroundJobs/HeartbeatJob.cs` |
+| Fresh databases can replay every migration: the shared view script runs in a savepoint and is skipped when it needs a column a later migration adds; new view changes use dated script copies | `Data/Migrations/MigrationScriptHelper.cs` |
+| Restore test of the KuraWeigh nightly backup, 4 Dec 2026: restored in 8 seconds, row counts matched live | maintenance register in the support report |
+
+Monthly availability: share of five minute slots in the month with a `service_heartbeats` row. Monthly decision time: median and 95th percentile of `decision_ms` for finished weighings.
+
 ## Open
 
 - Owner signatures need the owner present at the station or a signed paper copy.
-- Check the KURA tenant's overload reporting mode after deploy (expected gross).
+- KURA (default Act TRAFFIC_ACT on kuraweigh) runs in gross reporting mode with the settlement required before invoices, both by default.
+- zod is on major version 3; its advisory is fixed only in version 4, which is a separate upgrade.

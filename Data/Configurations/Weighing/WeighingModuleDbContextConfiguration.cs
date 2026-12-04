@@ -395,6 +395,9 @@ namespace TruLoad.Backend.Data.Configurations.Weighing
                     .HasColumnName("axle_groups_overloaded_count")
                     .HasDefaultValue(0);
 
+                entity.Property(e => e.DecisionMs)
+                    .HasColumnName("decision_ms");
+
                 entity.Property(e => e.ControlStatus)
                     .HasColumnName("control_status")
                     .HasMaxLength(50)

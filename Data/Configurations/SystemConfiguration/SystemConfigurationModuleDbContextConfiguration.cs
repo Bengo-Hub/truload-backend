@@ -478,6 +478,20 @@ public static class SystemConfigurationModuleDbContextConfiguration
                 "environment IN ('test', 'sandbox', 'production')");
         });
 
+        // ===== ServiceHeartbeat: availability evidence, one row per five minute slot =====
+        modelBuilder.Entity<ServiceHeartbeat>(entity =>
+        {
+            entity.ToTable("service_heartbeats");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            entity.Property(e => e.SlotStart).HasColumnName("slot_start");
+            entity.Property(e => e.RecordedAt).HasColumnName("recorded_at");
+            entity.Property(e => e.DbLatencyMs).HasColumnName("db_latency_ms");
+            entity.Property(e => e.Instance).HasColumnName("instance").HasMaxLength(100);
+            // One row per slot even with several replicas; also the month query's range index.
+            entity.HasIndex(e => e.SlotStart).IsUnique().HasDatabaseName("uq_service_heartbeats_slot");
+        });
+
         return modelBuilder;
     }
 }

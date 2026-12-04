@@ -6837,6 +6837,42 @@ namespace TruLoad.Backend.Migrations
                     b.ToTable("scheduled_reports");
                 });
 
+            modelBuilder.Entity("TruLoad.Backend.Models.System.ServiceHeartbeat", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("DbLatencyMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("db_latency_ms");
+
+                    b.Property<string>("Instance")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("instance");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at");
+
+                    b.Property<DateTime>("SlotStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("slot_start");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SlotStart")
+                        .IsUnique()
+                        .HasDatabaseName("uq_service_heartbeats_slot");
+
+                    b.ToTable("service_heartbeats", (string)null);
+                });
+
             modelBuilder.Entity("TruLoad.Backend.Models.Technical.AnnualCalibrationRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9848,6 +9884,10 @@ namespace TruLoad.Backend.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("DecisionMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("decision_ms");
 
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");

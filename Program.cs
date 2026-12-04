@@ -581,6 +581,7 @@ builder.Services.AddHttpClient<IGeocodingService, GeocodingService>((sp, c) =>
 });
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.GeocodeBackfillJob>();
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.OverloadTypeBackfillJob>();
+builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.HeartbeatJob>();
 
 // Yard services
 builder.Services.AddScoped<IYardService, YardService>();
@@ -1083,6 +1084,17 @@ Hangfire.RecurringJob.AddOrUpdate<TruLoad.Backend.Services.BackgroundJobs.Report
     "report-schedule-runner",
     job => job.ExecuteAsync(),
     "*/5 * * * *", // Every 5 minutes — checks for due reports
+    new Hangfire.RecurringJobOptions
+    {
+        TimeZone = TimeZoneInfo.Utc,
+        QueueName = "default"
+    });
+
+// Availability evidence: one heartbeat per database every five minutes (see HeartbeatJob).
+Hangfire.RecurringJob.AddOrUpdate<TruLoad.Backend.Services.BackgroundJobs.HeartbeatJob>(
+    "service-heartbeat",
+    j => j.ExecuteAsync(default),
+    "*/5 * * * *",
     new Hangfire.RecurringJobOptions
     {
         TimeZone = TimeZoneInfo.Utc,

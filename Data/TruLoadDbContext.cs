@@ -216,6 +216,7 @@ public class TruLoadDbContext : IdentityDbContext<ApplicationUser, ApplicationRo
     // ===== Prosecution Module =====
     public DbSet<ProsecutionCase> ProsecutionCases { get; set; } = null!;
     public DbSet<CaseSettlement> CaseSettlements { get; set; } = null!;
+    public DbSet<Models.System.ServiceHeartbeat> ServiceHeartbeats { get; set; } = null!;
     public DbSet<PersonSignature> PersonSignatures { get; set; } = null!;
 
     // ===== Financial Module =====

@@ -458,6 +458,10 @@ public class WeighingService : IWeighingService
 
     public async Task<WeighingTransaction> CalculateComplianceAsync(Guid transactionId)
     {
+        // Times the server-side compliance decision (load, Act and tolerance resolution, decision)
+        // for the "decision under one second" contract KPI; stored on the weighing as DecisionMs.
+        var decisionTimer = global::System.Diagnostics.Stopwatch.StartNew();
+
         // 1. Fetch transaction with axles
         var transaction = await _weighingRepository.GetTransactionByIdAsync(transactionId);
         if (transaction == null) throw new KeyNotFoundException($"Weighing transaction {transactionId} not found");
@@ -641,6 +645,7 @@ public class WeighingService : IWeighingService
             transaction.OperationalAllowanceUsed = complianceResult.OperationalAllowanceUsed;
             transaction.IsSentToYard = complianceResult.ShouldSendToYard;
             transaction.ToleranceApplied = complianceResult.GvwToleranceKg > 0 || complianceResult.GroupResults.Any(g => g.ToleranceKg > 0);
+            transaction.DecisionMs = (int)Math.Min(int.MaxValue, decisionTimer.ElapsedMilliseconds);
 
             // Populate AxleType on each axle from group results (for ticket display)
             foreach (var groupResult in complianceResult.GroupResults)

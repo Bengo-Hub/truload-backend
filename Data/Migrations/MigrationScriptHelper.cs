@@ -39,6 +39,35 @@ public static class MigrationScriptHelper
         }
 
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        var script = reader.ReadToEnd();
+        return scriptName == LegacySharedViewsScript ? WrapLegacyViewsScript(script) : script;
+    }
+
+    /// <summary>
+    /// The view script that several older migrations replay. It always holds the newest view
+    /// definitions, so replaying it inside an older migration (a new database built from scratch)
+    /// can reference a column a later migration adds. New view changes use a dated copy instead
+    /// (for example CreateMaterializedViews_20261204_OverloadSplit.sql), which is returned as is.
+    /// </summary>
+    public const string LegacySharedViewsScript = "CreateMaterializedViews.sql";
+
+    /// <summary>
+    /// Runs the legacy shared script in a savepoint. If it fails only because a column, table or
+    /// function does not exist yet, the views are left as they were and a notice is raised: the
+    /// latest migration that touches views rebuilds them from its dated script. Any other error
+    /// still fails the migration.
+    /// </summary>
+    private static string WrapLegacyViewsScript(string script)
+    {
+        if (script.Contains("$truload_script$"))
+            throw new InvalidOperationException("Legacy views script must not contain the wrapper's dollar quote tag.");
+        return
+            "DO $truload_legacy_views$\n" +
+            "BEGIN\n" +
+            "    EXECUTE $truload_script$\n" + script + "\n$truload_script$;\n" +
+            "EXCEPTION WHEN undefined_column OR undefined_table OR undefined_function THEN\n" +
+            "    RAISE NOTICE 'Shared view script skipped (%): a later migration adds what it needs and rebuilds the views.', SQLERRM;\n" +
+            "END\n" +
+            "$truload_legacy_views$;";
     }
 }

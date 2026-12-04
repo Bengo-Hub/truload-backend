@@ -104,6 +104,12 @@ public class WeighingTransaction : TenantAwareEntity
     public int AxleGroupsOverloadedCount { get; set; }
 
     /// <summary>
+    /// Milliseconds the server took to reach the compliance decision for the last capture
+    /// (contract KPI: decision in under one second). Null on weighings decided before it was recorded.
+    /// </summary>
+    public int? DecisionMs { get; set; }
+
+    /// <summary>
     /// Current status of the transaction (e.g., "Compliant", "Overload", "Charged").
     /// </summary>
     [MaxLength(50)]
