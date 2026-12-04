@@ -110,7 +110,8 @@ public class WeighingController : ControllerBase
                 request.AxleConfiguration,
                 request.SearchTicketNo,
                 request.FromTime,
-                request.ToTime);
+                request.ToTime,
+                ToSearchExtras(request));
 
             var dtos = items.Select(t => MapToDto(t)).ToList();
 
@@ -169,7 +170,8 @@ public class WeighingController : ControllerBase
                 request.AxleConfiguration,
                 request.SearchTicketNo,
                 request.FromTime,
-                request.ToTime);
+                request.ToTime,
+                ToSearchExtras(request));
 
             var commercialItems = items.Where(t => t.WeighingMode == "commercial").ToList();
 
@@ -259,60 +261,75 @@ public class WeighingController : ControllerBase
     private async Task<List<OverloadDistributionDto>> BuildAxleViolationDistributionAsync(
         DateTime? dateFrom, DateTime? dateTo, Guid? stationId, CancellationToken ct)
     {
-        var flatQuery = from wa in _context.WeighingAxles.AsNoTracking()
-                        join wt in _context.WeighingTransactions.AsNoTracking() on wa.WeighingId equals wt.Id
-                        where wt.CaptureStatus == "captured" && wt.DeletedAt == null
-                        select new
-                        {
-                            wa.WeighingId,
-                            wa.AxleGrouping,
-                            wa.AxleType,
-                            wa.MeasuredWeightKg,
-                            wa.PermissibleWeightKg,
-                            wt.WeighedAt,
-                            wt.StationId,
-                            LegalFramework = wt.Act != null && wt.Act.ActType == "EAC" ? "EAC" : "TRAFFIC_ACT"
-                        };
+        // Only weighings that can hold an axle overload: typed axle/both, or legacy rows not yet
+        // typed. A compliant or gross-only weighing never reaches the axle scan.
+        var weighings = _context.WeighingTransactions.AsNoTracking()
+            .Where(wt => wt.CaptureStatus == "captured" && wt.DeletedAt == null)
+            .Where(wt => wt.OverloadType == OverloadTypes.Axle || wt.OverloadType == OverloadTypes.Both
+                         || (wt.OverloadType == null && !wt.IsCompliant));
 
         if (dateFrom.HasValue || dateTo.HasValue)
         {
             var (rangeFromUtc, rangeToUtcExclusive) = WeighingQueryHelpers.ResolveEatDayRange(dateFrom, dateTo);
-            flatQuery = flatQuery.Where(x => x.WeighedAt >= rangeFromUtc && x.WeighedAt < rangeToUtcExclusive);
+            weighings = weighings.Where(wt => wt.WeighedAt >= rangeFromUtc && wt.WeighedAt < rangeToUtcExclusive);
         }
         if (stationId.HasValue)
-            flatQuery = flatQuery.Where(x => x.StationId == stationId.Value);
+            weighings = weighings.Where(wt => wt.StationId == stationId.Value);
 
-        var flatRows = await flatQuery.ToListAsync(ct);
-
-        // Group by (transaction, axle-grouping) — the actual unit Kenya law tolerates, not per-axle.
-        var groups = flatRows
-            .GroupBy(r => new { r.WeighingId, r.AxleGrouping, r.LegalFramework })
-            .Select(g => new
+        // One row per axle group, summed in SQL. The limit stored at weighing time
+        // (GroupPermissibleWeightKg) is used when present; legacy rows fall back to today's rule.
+        var groups = await (
+            from wa in _context.WeighingAxles.AsNoTracking()
+            join wt in weighings on wa.WeighingId equals wt.Id
+            group new { wa, wt } by new
+            {
+                wa.WeighingId,
+                wa.AxleGrouping,
+                LegalFramework = wt.Act != null && wt.Act.ActType == "EAC" ? "EAC" : "TRAFFIC_ACT",
+                wt.OperationalAllowanceUsed
+            } into g
+            select new
             {
                 g.Key.LegalFramework,
-                AxleType = string.IsNullOrEmpty(g.First().AxleType) ? "Other" : g.First().AxleType,
-                IsSingleAxle = g.Count() <= 1,
-                MeasuredKg = g.Sum(x => x.MeasuredWeightKg),
-                PermissibleKg = g.Sum(x => x.PermissibleWeightKg)
-            })
-            .ToList();
+                g.Key.OperationalAllowanceUsed,
+                AxleType = g.Max(x => x.wa.AxleType),
+                AxleCount = g.Count(),
+                MeasuredKg = g.Sum(x => x.wa.MeasuredWeightKg),
+                PermissibleKg = g.Sum(x => x.wa.PermissibleWeightKg),
+                StoredLimitKg = g.Max(x => x.wa.GroupPermissibleWeightKg)
+            }).ToListAsync(ct);
 
         var toleranceCache = new Dictionary<(string LegalFramework, bool IsSingleAxle), (int? FixedKg, decimal Pct)>();
         var violatingByType = new Dictionary<string, int>();
 
         foreach (var g in groups)
         {
-            var cacheKey = (g.LegalFramework, g.IsSingleAxle);
-            if (!toleranceCache.TryGetValue(cacheKey, out var rule))
+            int limitKg;
+            if (g.StoredLimitKg.HasValue)
             {
-                rule = await _axleGroupAggregationService.ResolveGroupToleranceRuleAsync(g.IsSingleAxle, g.LegalFramework);
-                toleranceCache[cacheKey] = rule;
+                limitKg = g.StoredLimitKg.Value;
+            }
+            else
+            {
+                var cacheKey = (g.LegalFramework, g.AxleCount <= 1);
+                if (!toleranceCache.TryGetValue(cacheKey, out var rule))
+                {
+                    rule = await _axleGroupAggregationService.ResolveGroupToleranceRuleAsync(g.AxleCount <= 1, g.LegalFramework);
+                    toleranceCache[cacheKey] = rule;
+                }
+                var toleranceKg = rule.FixedKg ?? (rule.Pct > 0 ? (int)Math.Round(g.PermissibleKg * (rule.Pct / 100m)) : 0);
+                limitKg = g.PermissibleKg + toleranceKg;
             }
 
-            var toleranceKg = rule.FixedKg ?? (rule.Pct > 0 ? (int)Math.Round(g.PermissibleKg * (rule.Pct / 100m)) : 0);
-            var overloadKg = Math.Max(0, g.MeasuredKg - (g.PermissibleKg + toleranceKg));
-            if (overloadKg > 0)
-                violatingByType[g.AxleType] = violatingByType.GetValueOrDefault(g.AxleType) + 1;
+            // An axle overload is a group over its limit beyond the operational allowance, the
+            // same rule as the stored overload type.
+            var allowanceKg = g.OperationalAllowanceUsed > 0 ? g.OperationalAllowanceUsed : 200;
+            var overloadKg = g.MeasuredKg - limitKg;
+            if (overloadKg > allowanceKg)
+            {
+                var type = string.IsNullOrEmpty(g.AxleType) ? "Other" : g.AxleType;
+                violatingByType[type] = violatingByType.GetValueOrDefault(type) + 1;
+            }
         }
 
         var grouped = violatingByType
@@ -870,20 +887,20 @@ public class WeighingController : ControllerBase
             var (from, toExclusive) = WeighingQueryHelpers.ResolveEatDayRange(dateFrom, dateTo);
             var to = toExclusive.AddTicks(-1);
 
-            int totalWeighings, legalCount, overloadedCount, warningCount;
-            decimal totalFeesKes, totalFeesUsd, avgOverloadKg, complianceRate;
-            long totalNetWeightKg;
+            WeighingStatsAggregate agg;
             int uniqueTransporters;
+
+            var liveRange = _context.WeighingTransactions
+                .AsNoTracking()
+                .Where(wt => wt.DeletedAt == null && wt.WeighedAt >= from && wt.WeighedAt < toExclusive)
+                .Where(wt => !effectiveStationId.HasValue || wt.StationId == effectiveStationId);
 
             // MV has no WeighingType/ControlStatus columns to filter BY (it only has pre-aggregated
             // counts per status) — query live table directly whenever either filter is active.
             bool useDirectQuery = !string.IsNullOrWhiteSpace(weighingType) || !string.IsNullOrWhiteSpace(controlStatus);
             if (useDirectQuery)
             {
-                var q = _context.WeighingTransactions
-                    .AsNoTracking()
-                    .Where(wt => wt.DeletedAt == null && wt.WeighedAt >= from && wt.WeighedAt < toExclusive)
-                    .Where(wt => !effectiveStationId.HasValue || wt.StationId == effectiveStationId);
+                var q = liveRange;
                 if (!string.IsNullOrWhiteSpace(weighingType))
                     q = q.Where(wt => wt.WeighingType == weighingType);
                 // A chosen status can be an unfinished one such as Pending, so these figures follow
@@ -893,21 +910,14 @@ public class WeighingController : ControllerBase
                 else
                     q = q.Where(wt => wt.CaptureStatus == "captured");
 
-                totalWeighings = await q.CountAsync(ct);
-                legalCount = await q.CountAsync(wt => wt.ControlStatus == "Compliant", ct);
-                overloadedCount = await q.CountAsync(wt => wt.ControlStatus == "Overloaded", ct);
-                warningCount = await q.CountAsync(wt => wt.ControlStatus == "Warning", ct);
-                complianceRate = totalWeighings > 0 ? Math.Round((decimal)legalCount / totalWeighings * 100, 1) : 0;
-                // Sums and the average run in SQL (they used to load every matching row to sum in memory).
-                totalFeesKes = await q.SumAsync(wt => (decimal?)wt.TotalFeeKes, ct) ?? 0;
-                totalFeesUsd = await q.SumAsync(wt => (decimal?)wt.TotalFeeUsd, ct) ?? 0;
-                totalNetWeightKg = await q.SumAsync(wt => (long?)(wt.NetWeightKg ?? 0), ct) ?? 0;
+                // One SQL statement for every count and sum (was ~9 round trips).
+                agg = await WeighingStatsAggregate.ComputeAsync(q, ct);
                 uniqueTransporters = await q.Where(wt => wt.TransporterId != null).Select(wt => wt.TransporterId).Distinct().CountAsync(ct);
-                var avgOverload = await q.Where(wt => wt.OverloadKg > 0).AverageAsync(wt => (double?)wt.OverloadKg, ct);
-                avgOverloadKg = avgOverload.HasValue ? Math.Round((decimal)avgOverload.Value, 0) : 0;
             }
             else
             {
+                var captured = liveRange.Where(wt => wt.CaptureStatus == "captured");
+
                 // weighing_date in the MV is an EAT date, so these bounds must be EAT dates too
                 var fromEatDate = WeighingQueryHelpers.ToEatDate(from);
                 var toEatDate = WeighingQueryHelpers.ToEatDate(to);
@@ -920,73 +930,52 @@ public class WeighingController : ControllerBase
                     .Where(m => m.WeighingDate < todayEatDate) // Exclude today - use live data below
                     .ToListAsync(ct);
 
-                // Sum USD fees from the live table for the full range, as the MV may not have today yet
-                totalFeesUsd = await _context.WeighingTransactions
-                    .AsNoTracking()
-                    .Where(wt => wt.WeighedAt >= from && wt.WeighedAt < toExclusive && wt.DeletedAt == null && wt.CaptureStatus == "captured")
-                    .Where(wt => !effectiveStationId.HasValue || wt.StationId == effectiveStationId)
-                    .SumAsync(wt => (decimal?)wt.TotalFeeUsd ?? 0, ct);
+                // Today comes live (the MV may not be refreshed yet), in one statement.
+                var today = toExclusive > todayStartUtc
+                    ? await WeighingStatsAggregate.ComputeAsync(captured.Where(wt => wt.WeighedAt >= todayStartUtc), ct)
+                    : WeighingStatsAggregate.Empty;
 
-                // MV has no net-weight or distinct-transporter columns; compute live for the full
-                // range (same "MV lacks column, sum live instead" pattern as totalFeesUsd above).
-                var liveRangeQuery = _context.WeighingTransactions
-                    .AsNoTracking()
-                    .Where(wt => wt.WeighedAt >= from && wt.WeighedAt < toExclusive && wt.DeletedAt == null && wt.CaptureStatus == "captured")
-                    .Where(wt => !effectiveStationId.HasValue || wt.StationId == effectiveStationId);
-                totalNetWeightKg = await liveRangeQuery.SumAsync(wt => (long?)(wt.NetWeightKg ?? 0) ?? 0, ct);
-                uniqueTransporters = await liveRangeQuery
+                // The MV has no USD-fee, net-weight or distinct-transporter columns; those come live
+                // for the full range, in one statement plus the distinct count.
+                var liveTotals = await captured
+                    .GroupBy(_ => 1)
+                    .Select(g => new { Usd = g.Sum(w => w.TotalFeeUsd), Net = g.Sum(w => (long)(w.NetWeightKg ?? 0)) })
+                    .FirstOrDefaultAsync(ct);
+                uniqueTransporters = await captured
                     .Where(wt => wt.TransporterId != null)
                     .Select(wt => wt.TransporterId)
                     .Distinct()
                     .CountAsync(ct);
 
-                // Live fallback for today: MV may not be refreshed yet
-                int todayWeighings = 0, todayLegal = 0, todayOverloaded = 0, todayWarning = 0;
-                decimal todayFees = 0, todayAvgOverload = 0;
-                if (toExclusive > todayStartUtc)
+                agg = new WeighingStatsAggregate
                 {
-                    var todayQuery = _context.WeighingTransactions
-                        .AsNoTracking()
-                        .Where(wt => wt.WeighedAt >= todayStartUtc && wt.WeighedAt < todayStartUtc.AddDays(1) && wt.DeletedAt == null && wt.CaptureStatus == "captured")
-                        .Where(wt => !effectiveStationId.HasValue || wt.StationId == effectiveStationId);
-                    todayWeighings = await todayQuery.CountAsync(ct);
-                    todayLegal = await todayQuery.CountAsync(wt => wt.ControlStatus == "Compliant", ct);
-                    todayOverloaded = await todayQuery.CountAsync(wt => wt.ControlStatus == "Overloaded", ct);
-                    todayWarning = await todayQuery.CountAsync(wt => wt.ControlStatus == "Warning", ct);
-                    var todayRows = await todayQuery
-                        .Select(wt => new { wt.TotalFeeKes, wt.OverloadKg })
-                        .ToListAsync(ct);
-                    todayFees = todayRows.Sum(r => r.TotalFeeKes);
-                    var overloadedToday = todayRows.Where(r => r.OverloadKg > 0).ToList();
-                    todayAvgOverload = overloadedToday.Any()
-                        ? Math.Round((decimal)overloadedToday.Average(r => (double)r.OverloadKg), 0)
-                        : 0;
-                }
-
-                totalWeighings = (int)rows.Sum(m => m.TotalWeighings) + todayWeighings;
-                legalCount = (int)rows.Sum(m => m.LegalCount) + todayLegal;
-                // Real 3-way split from the MV's warning_count/overloaded_count columns (added
-                // 2026-08-12 to fix the confirmed bug where this used to derive overloadedCount
-                // from the boolean non_compliant_count, folding axle-only warnings into it and
-                // collapsing warningCount to ~0).
-                overloadedCount = (int)rows.Sum(m => m.OverloadedCount) + todayOverloaded;
-                warningCount = (int)rows.Sum(m => m.WarningCount) + todayWarning;
-                complianceRate = totalWeighings > 0 ? Math.Round((decimal)legalCount / totalWeighings * 100, 1) : 0;
-                totalFeesKes = rows.Sum(m => m.TotalFeesKes ?? 0) + todayFees;
-
-                // avgOverloadKg weighted by the TRUE gvw-overloaded count (matches what AvgOverload
-                // was itself averaged over: `AVG(overload_kg) FILTER (WHERE overload_kg > 0)`) -
-                // previously weighted by non_compliant_count, which double-counted axle warnings
-                // that have zero GVW overload, skewing the average.
-                var mvOverloadedCount = (int)rows.Sum(m => m.OverloadedCount);
-                var mvWeightedOverload = rows
-                    .Where(m => m.OverloadedCount > 0 && m.AvgOverload.HasValue)
-                    .Sum(m => (decimal)(m.AvgOverload!.Value * m.OverloadedCount));
-                var totalOverloadedForAvg = mvOverloadedCount + todayOverloaded;
-                avgOverloadKg = totalOverloadedForAvg > 0
-                    ? Math.Round((mvWeightedOverload + todayAvgOverload * todayOverloaded) / totalOverloadedForAvg, 0)
-                    : 0m;
+                    Total = (int)rows.Sum(m => m.TotalWeighings) + today.Total,
+                    Legal = (int)rows.Sum(m => m.LegalCount) + today.Legal,
+                    Warning = (int)rows.Sum(m => m.WarningCount) + today.Warning,
+                    Overloaded = (int)rows.Sum(m => m.OverloadedCount) + today.Overloaded,
+                    GrossOverload = (int)rows.Sum(m => m.GrossOverloadCount) + today.GrossOverload,
+                    AxleOverload = (int)rows.Sum(m => m.AxleOverloadCount) + today.AxleOverload,
+                    AxleOnlyOverload = (int)rows.Sum(m => m.AxleOnlyOverloadCount) + today.AxleOnlyOverload,
+                    BothOverload = (int)rows.Sum(m => m.BothOverloadCount) + today.BothOverload,
+                    FeesKes = rows.Sum(m => m.TotalFeesKes ?? 0) + today.FeesKes,
+                    FeesUsd = liveTotals?.Usd ?? 0,
+                    NetWeightKg = liveTotals?.Net ?? 0,
+                    GrossOverloadKgSum = rows.Sum(m => m.GrossOverloadKgSum ?? 0) + today.GrossOverloadKgSum,
+                    GrossOverloadKgCount = (int)rows.Sum(m => m.GrossOverloadKgCount) + today.GrossOverloadKgCount,
+                    AxleOverloadKgSum = rows.Sum(m => m.AxleOverloadKgSum ?? 0) + today.AxleOverloadKgSum,
+                    AxleOverloadKgCount = (int)rows.Sum(m => m.AxleOverloadKgCount) + today.AxleOverloadKgCount,
+                };
             }
+
+            var totalWeighings = agg.Total;
+            var legalCount = agg.Legal;
+            var overloadedCount = agg.Overloaded;
+            var warningCount = agg.Warning;
+            var complianceRate = totalWeighings > 0 ? Math.Round((decimal)legalCount / totalWeighings * 100, 1) : 0;
+            var totalFeesKes = agg.FeesKes;
+            var totalFeesUsd = agg.FeesUsd;
+            var totalNetWeightKg = agg.NetWeightKg;
+            var avgOverloadKg = agg.AvgGrossOverloadKg;
 
             // Commercial tariff-engine revenue and tolerance-exception count for the same range —
             // computed unconditionally (independent of the MV-vs-direct-query branch above, since
@@ -1031,7 +1020,13 @@ public class WeighingController : ControllerBase
                 TotalNetWeightKg = totalNetWeightKg,
                 UniqueTransporters = uniqueTransporters,
                 TariffRevenueKes = tariffRevenueKes,
-                ToleranceExceededCount = toleranceExceededCount
+                ToleranceExceededCount = toleranceExceededCount,
+                GrossOverloadCount = agg.GrossOverload,
+                AxleOverloadCount = agg.AxleOverload,
+                AxleOnlyOverloadCount = agg.AxleOnlyOverload,
+                BothOverloadCount = agg.BothOverload,
+                AvgAxleOverloadKg = agg.AvgAxleOverloadKg,
+                OverloadReportingMode = await OverloadReportingMode.ResolveAsync(_context, _tenantContext.OrganizationId, ct)
             });
         }
         catch (Exception ex)
@@ -1076,7 +1071,13 @@ public class WeighingController : ControllerBase
                     Date = g.Key,
                     Compliant = g.Count(t => t.ControlStatus == "Compliant"),
                     Overloaded = g.Count(t => t.ControlStatus == "Overloaded"),
-                    Warning = g.Count(t => t.ControlStatus == "Warning")
+                    Warning = g.Count(t => t.ControlStatus == "Warning"),
+                    // Same conditions as OverloadTypes.ApplyFilter, including the legacy fallback.
+                    GrossOverload = g.Count(t => t.OverloadType == OverloadTypes.Gross || t.OverloadType == OverloadTypes.Both
+                                                 || (t.OverloadType == null && t.ControlStatus == "Overloaded")),
+                    AxleOnly = g.Count(t => t.OverloadType == OverloadTypes.Axle
+                                            || (t.OverloadType == null && t.ControlStatus == "Warning")),
+                    Both = g.Count(t => t.OverloadType == OverloadTypes.Both)
                 })
                 .ToListAsync(ct);
 
@@ -1085,7 +1086,10 @@ public class WeighingController : ControllerBase
                 Name = d.Date.ToString("MMM dd"),
                 Compliant = d.Compliant,
                 Overloaded = d.Overloaded,
-                Warning = d.Warning
+                Warning = d.Warning,
+                GrossOverload = d.GrossOverload,
+                AxleOnly = d.AxleOnly,
+                Both = d.Both
             }).ToList();
 
             return Ok(trend);
@@ -1230,7 +1234,9 @@ public class WeighingController : ControllerBase
             var effectiveStationId = (stationId == null && isHqOrAdmin) ? null : (stationId ?? _tenantContext.StationId);
             var (from, to) = WeighingQueryHelpers.ResolveEatDayRange(dateFrom, dateTo);
 
-            var cacheKey = $"dashboard:overload-dist:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}";
+            // Tenant and database in the key: an HQ user has no station, so without them one
+            // tenant's cached chart could be served to another.
+            var cacheKey = $"dashboard:overload-dist:{_tenantContext.OrganizationCode}:{_tenantContext.OrganizationId}:{(_tenantContext.IsTestMode ? "test" : "live")}:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}";
             var cached = await _cacheService.GetStringAsync(cacheKey, ct);
             if (cached != null)
                 return Ok(JsonSerializer.Deserialize<List<OverloadDistributionDto>>(cached));
@@ -1298,7 +1304,7 @@ public class WeighingController : ControllerBase
             var effectiveStationId = (stationId == null && isHqOrAdmin) ? null : (stationId ?? _tenantContext.StationId);
             var (from, to) = WeighingQueryHelpers.ResolveEatDayRange(dateFrom, dateTo);
 
-            var cacheKey = $"dashboard:vehicle-dist:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}";
+            var cacheKey = $"dashboard:vehicle-dist:{_tenantContext.OrganizationCode}:{_tenantContext.OrganizationId}:{(_tenantContext.IsTestMode ? "test" : "live")}:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}";
             var cached = await _cacheService.GetStringAsync(cacheKey, ct);
             if (cached != null)
                 return Ok(JsonSerializer.Deserialize<List<object>>(cached));
@@ -1472,6 +1478,9 @@ public class WeighingController : ControllerBase
             OverloadKg = transaction.OverloadKg,
             ExcessKg = Math.Max(0, transaction.OverloadKg),
             ControlStatus = transaction.ControlStatus,
+            OverloadType = transaction.OverloadType,
+            AxleOverloadKg = transaction.AxleOverloadKg,
+            AxleGroupsOverloadedCount = transaction.AxleGroupsOverloadedCount,
             TotalFeeUsd = transaction.TotalFeeUsd,
             TotalFeeKes = transaction.TotalFeeKes,
             ChargingCurrency = transaction.Act?.ChargingCurrency ?? "KES",
@@ -1551,6 +1560,15 @@ public class WeighingController : ControllerBase
 
     private static int? NullIfZero(int value) => value == 0 ? null : value;
 
+    private static WeighingSearchExtras ToSearchExtras(SearchWeighingRequest request) => new(
+        request.OverloadType,
+        request.TransporterId,
+        request.CargoType,
+        request.HasPermit,
+        request.IsSentToYard,
+        request.MinOverloadKg,
+        request.MaxOverloadKg);
+
     /// <summary>
     /// Maps WeighingTransaction entity to WeighingResultDto (compliance focused).
     /// Uses stored tolerance values from CalculateComplianceAsync and includes
@@ -1563,9 +1581,15 @@ public class WeighingController : ControllerBase
         int gvwToleranceKg = transaction.GvwToleranceKg;
         string gvwToleranceDisplay = transaction.GvwToleranceDisplay ?? "0% (strict)";
 
+        // Tolerance rows are keyed by framework "EAC" or "TRAFFIC_ACT"; the Act's code is
+        // "EAC_ACT", so the code must not be passed as the framework.
+        string framework = transaction.Act?.ActType?.Equals("EAC", StringComparison.OrdinalIgnoreCase) == true
+            ? "EAC"
+            : "TRAFFIC_ACT";
+
         if (gvwToleranceKg == 0 && string.IsNullOrEmpty(transaction.GvwToleranceDisplay))
         {
-            string fw = transaction.Act?.Code ?? "TRAFFIC_ACT";
+            string fw = framework;
             gvwToleranceKg = await _toleranceRepository.CalculateToleranceKgAsync(
                 fw, "GVW", transaction.GvwPermissibleKg);
             var gvwSetting = await _toleranceRepository.GetToleranceAsync(fw, "GVW");
@@ -1585,12 +1609,28 @@ public class WeighingController : ControllerBase
         List<AxleGroupResultDto>? groupResults = null;
         if (transaction.WeighingAxles != null && transaction.WeighingAxles.Any())
         {
-            string framework = transaction.Act?.Code ?? "TRAFFIC_ACT";
             string currency = transaction.Act?.ChargingCurrency ?? "KES";
             int opTolerance = transaction.OperationalAllowanceUsed > 0
                 ? transaction.OperationalAllowanceUsed : 200;
             groupResults = await _axleGroupAggregationService.AggregateAxleGroupsAsync(
                 transaction.WeighingAxles.ToList(), framework, opTolerance, currency);
+
+            // Show each group's limit as it was decided at weighing time. The recompute above uses
+            // today's tolerance settings; where the weighing stored its group limit, that wins, so
+            // an old ticket never changes after a tolerance setting is edited.
+            foreach (var group in groupResults)
+            {
+                var stored = transaction.WeighingAxles
+                    .FirstOrDefault(a => a.AxleGrouping == group.GroupLabel && a.GroupPermissibleWeightKg.HasValue);
+                if (stored?.GroupPermissibleWeightKg is not int storedLimit) continue;
+
+                group.EffectiveLimitKg = storedLimit;
+                group.ToleranceKg = Math.Max(0, storedLimit - group.GroupPermissibleKg);
+                group.OverloadKg = Math.Max(0, group.GroupWeightKg - storedLimit);
+                group.Status = group.OverloadKg <= 0 ? "LEGAL"
+                    : group.OverloadKg <= opTolerance ? "WARNING"
+                    : OverloadClassification.GroupOverloadStatus;
+            }
         }
 
         return new WeighingResultDto
@@ -1611,6 +1651,9 @@ public class WeighingController : ControllerBase
                 : transaction.ControlStatus,
             IsCompliant = transaction.IsCompliant,
             ControlStatus = transaction.ControlStatus,
+            OverloadType = transaction.OverloadType,
+            AxleOverloadKg = transaction.AxleOverloadKg,
+            AxleGroupsOverloadedCount = transaction.AxleGroupsOverloadedCount,
             ViolationReason = transaction.ViolationReason,
             IsSentToYard = transaction.IsSentToYard,
             CaptureStatus = transaction.CaptureStatus ?? string.Empty,

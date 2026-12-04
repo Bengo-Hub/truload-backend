@@ -25,6 +25,7 @@
   <ItemGroup>
 
     <EmbeddedResource Include="Data/Migrations/Scripts/CreateMaterializedViews.sql" />
+    <EmbeddedResource Include="Data/Migrations/Scripts/CreateMaterializedViews_20261204_OverloadSplit.sql" />
     <EmbeddedResource Include="Data/Migrations/Scripts/CreateRegularViews.sql" />
     <EmbeddedResource Include="Data/Migrations/Scripts/CreateWeighingTransactionPartitioning.sql" />
 

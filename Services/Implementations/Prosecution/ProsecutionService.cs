@@ -157,7 +157,7 @@ public class ProsecutionService : IProsecutionService
 
         // Check for repeat offender (within 12 months) — need conviction number before fee lookup
         var (isRepeatOffender, priorOffenseCount, convictionNumber, multiplier) =
-            await CheckRepeatOffenderAsync(weighing.VehicleId, legalFramework, ct);
+            await CheckRepeatOffenderAsync(weighing.VehicleId, legalFramework, ct, weighing.DriverId, weighing.OrganizationId);
 
         // Calculate GVW-based fee (returns native currency amounts)
         var gvwOverloadKg = weighing.OverloadKg;
@@ -453,7 +453,8 @@ public class ProsecutionService : IProsecutionService
     }
 
     private async Task<(bool IsRepeatOffender, int PriorOffenseCount, int ConvictionNumber, decimal Multiplier)>
-        CheckRepeatOffenderAsync(Guid vehicleId, string legalFramework, CancellationToken ct)
+        CheckRepeatOffenderAsync(Guid vehicleId, string legalFramework, CancellationToken ct,
+            Guid? driverId = null, Guid? organizationId = null)
     {
         var twelveMonthsAgo = DateTime.UtcNow.AddMonths(-12);
 
@@ -465,6 +466,24 @@ public class ProsecutionService : IProsecutionService
             .CountAsync(x => x.Case.VehicleId == vehicleId
                 && x.Prosecution.CreatedAt >= twelveMonthsAgo
                 && x.Prosecution.DeletedAt == null, ct);
+
+        // Optional per tenant (repeat_offender_basis = vehicle_or_party): a driver or owner who
+        // already settled a case in the window counts as a repeat offender even in another
+        // vehicle. Only paid cases count here, since a paid settlement is an admission.
+        var settings = await TruLoad.Backend.Common.SettlementSettings.LoadAsync(
+            _context, organizationId ?? _tenantContext.OrganizationId, ct);
+        if (priorCount == 0 && settings.RepeatOffenderBasis == TruLoad.Backend.Common.SettlementSettings.RepeatBasisVehicleOrParty)
+        {
+            var ownerId = await _context.Vehicles.Where(v => v.Id == vehicleId).Select(v => v.OwnerId).FirstOrDefaultAsync(ct);
+            priorCount = await _context.ProsecutionCases
+                .Join(_context.CaseRegisters, p => p.CaseRegisterId, c => c.Id, (p, c) => new { Prosecution = p, Case = c })
+                .Where(x => x.Prosecution.CreatedAt >= twelveMonthsAgo
+                            && x.Prosecution.DeletedAt == null
+                            && x.Prosecution.Status == "paid"
+                            && x.Case.VehicleId != vehicleId)
+                .CountAsync(x => (driverId.HasValue && x.Case.DriverId == driverId)
+                                 || (ownerId.HasValue && _context.Vehicles.Any(v => v.Id == x.Case.VehicleId && v.OwnerId == ownerId)), ct);
+        }
 
         if (legalFramework == "TRAFFIC_ACT")
         {

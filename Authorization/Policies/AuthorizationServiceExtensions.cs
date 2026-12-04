@@ -63,6 +63,7 @@ public static class AuthorizationServiceExtensions
         "prosecution.create", "prosecution.read", "prosecution.read_own", "prosecution.update",
         "prosecution.compute_charges", "prosecution.generate_certificate",
         "prosecution.export", "prosecution.audit",
+        "prosecution.settlement.create", "prosecution.settlement.confirm", "signature.manage",
 
         // Financial - Invoice
         "invoice.create", "invoice.read", "invoice.read_own", "invoice.update", "invoice.void",

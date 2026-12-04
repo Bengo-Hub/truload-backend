@@ -200,9 +200,12 @@ public class ProsecutionReportGenerator : BaseReportGenerator
         var totalUsd = cases.Sum(c => c.TotalFeeUsd);
         var gvwBased = cases.Count(c => c.BestChargeBasis == "gvw");
         var axleBased = cases.Count(c => c.BestChargeBasis == "axle");
-        var avgOverloadKg = totalCases > 0
-            ? cases.Average(c => (decimal)Math.Max(c.GvwOverloadKg, c.MaxAxleOverloadKg))
-            : 0m;
+        // Gross and axle averages kept apart: mixing max(gross, axle) per case gave a figure that
+        // was neither, and overstated gross overload for Traffic Act cases.
+        var gvwCases = cases.Where(c => c.GvwOverloadKg > 0).ToList();
+        var axleCases = cases.Where(c => c.MaxAxleOverloadKg > 0).ToList();
+        var avgOverloadKg = gvwCases.Count > 0 ? gvwCases.Average(c => (decimal)c.GvwOverloadKg) : 0m;
+        var avgAxleOverloadKg = axleCases.Count > 0 ? axleCases.Average(c => (decimal)c.MaxAxleOverloadKg) : 0m;
         var repeatOffenders = cases.Count(c => c.OffenseCount > 1);
 
         var statusGroups = cases
@@ -267,7 +270,8 @@ public class ProsecutionReportGenerator : BaseReportGenerator
                 ("Axle-Based", axleBased.ToString()),
                 ("Repeat Offenders", repeatOffenders.ToString()),
                 ("Total Fees (KES)", FormatKes(totalKes)),
-                ("Avg Overload (kg)", FormatNumber(avgOverloadKg))
+                ("Avg GVW Overload (kg)", FormatNumber(avgOverloadKg)),
+                ("Avg Axle Overload (kg)", FormatNumber(avgAxleOverloadKg))
             ]
         };
         return PdfResult(doc, filters, "prosecution_statistics", from, to);

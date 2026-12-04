@@ -17,7 +17,8 @@ public class SettingsService : ISettingsService
     private readonly TruLoadDbContext _context;
     private readonly IMemoryCache _cache;
     private readonly ILogger<SettingsService> _logger;
-    private const string CacheKeyPrefix = "Settings_";
+    // Database-scoped, see Common/DatabaseCacheScope.
+    private string CacheKeyPrefix => $"Settings_{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}_";
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(5);
     private CancellationTokenSource _cacheResetToken = new();
 

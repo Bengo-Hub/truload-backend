@@ -180,6 +180,14 @@ public class UpdateProsecutionDefaultsRequest
     public string? DefaultCountyId { get; set; }
     public string? DefaultSubcountyId { get; set; }
     public string? DefaultRoadId { get; set; }
+
+    // Out-of-court settlement (per organisation; null leaves the current value unchanged).
+    public bool? SettlementRequiredBeforeInvoice { get; set; }
+    /// <summary>vehicle or vehicle_or_party.</summary>
+    public string? RepeatOffenderBasis { get; set; }
+    /// <summary>Empty string restores the platform default wording.</summary>
+    public string? SettlementOffenceTextDriver { get; set; }
+    public string? SettlementOffenceTextOwner { get; set; }
 }
 
 /// <summary>

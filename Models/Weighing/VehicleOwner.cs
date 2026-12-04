@@ -31,6 +31,16 @@ namespace TruLoad.Backend.Models.Weighing
         [Column("address")]
         public string? Address { get; set; }
 
+        /// <summary>Gender, as on the out-of-court settlement form (same field as Driver).</summary>
+        [Column("gender")]
+        [StringLength(20)]
+        public string? Gender { get; set; }
+
+        /// <summary>Nationality, as on the out-of-court settlement form (same field as Driver).</summary>
+        [Column("nationality")]
+        [StringLength(100)]
+        public string? Nationality { get; set; }
+
         [Column("ntac_no")]
         [StringLength(50)]
         public string? NtacNo { get; set; }

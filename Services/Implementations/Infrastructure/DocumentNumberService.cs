@@ -332,6 +332,19 @@ public class DocumentNumberService : IDocumentNumberService
                 Separator = "-",
                 ResetFrequency = "daily"
             },
+            DocumentTypes.OutOfCourtSettlement => new DocumentConvention
+            {
+                DocumentType = DocumentTypes.OutOfCourtSettlement,
+                Prefix = "OCS",
+                IncludeStationCode = true,
+                IncludeBound = false,
+                IncludeDate = true,
+                DateFormat = "yyyyMM",
+                IncludeVehicleReg = false,
+                SequencePadding = 5,
+                Separator = "-",
+                ResetFrequency = "yearly"
+            },
             _ => new DocumentConvention
             {
                 DocumentType = documentType,

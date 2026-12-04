@@ -16,6 +16,24 @@ public class WeighingStatisticsDto
     public long TotalNetWeightKg { get; set; }
     public int UniqueTransporters { get; set; }
 
+    // Gross vs axle overload split (Common/OverloadTypes). OverloadedCount above stays the
+    // gross (GVW) count, the enforcement decision; the axle figures are reported beside it.
+    /// <summary>Gross (GVW) overloads, including those also over on an axle group.</summary>
+    public int GrossOverloadCount { get; set; }
+    /// <summary>Axle group overloads, including those also over on gross.</summary>
+    public int AxleOverloadCount { get; set; }
+    /// <summary>Axle group overload with the gross weight inside tolerance.</summary>
+    public int AxleOnlyOverloadCount { get; set; }
+    /// <summary>Over on both gross and at least one axle group.</summary>
+    public int BothOverloadCount { get; set; }
+    /// <summary>Average worst axle group overload (kg) among axle overloads.</summary>
+    public decimal AvgAxleOverloadKg { get; set; }
+    /// <summary>
+    /// The tenant's headline mode: "gross" (Traffic Act only, e.g. KURA) or "split" (EAC as well,
+    /// e.g. KeNHA). See Common/OverloadReportingMode.
+    /// </summary>
+    public string OverloadReportingMode { get; set; } = Common.OverloadReportingMode.GrossOnly;
+
     /// <summary>
     /// Computed commercial tariff-engine revenue for the selected range — NOT the same as
     /// <see cref="TotalFeesKes"/> above (that field is summed from
@@ -46,6 +64,12 @@ public class ComplianceTrendDto
     public int Compliant { get; set; }
     public int Overloaded { get; set; }
     public int Warning { get; set; }
+    /// <summary>Gross (GVW) overloads, including those also over on an axle group.</summary>
+    public int GrossOverload { get; set; }
+    /// <summary>Axle group overload with the gross weight inside tolerance.</summary>
+    public int AxleOnly { get; set; }
+    /// <summary>Gross and axle group both over.</summary>
+    public int Both { get; set; }
 }
 
 /// <summary>
@@ -94,7 +118,10 @@ public class StationPerformanceDto
     public Guid StationId { get; set; }
     public string StationName { get; set; } = string.Empty;
     public int TotalWeighings { get; set; }
+    /// <summary>Gross (GVW) overloads.</summary>
     public int OverloadedCount { get; set; }
+    /// <summary>Axle group overloads (axle only or with gross).</summary>
+    public int AxleOverloadCount { get; set; }
     public decimal ComplianceRate { get; set; }
     public decimal RevenueKes { get; set; }
     public decimal RevenueUsd { get; set; }

@@ -39,7 +39,7 @@ public class StatusLookupService : IStatusLookupService
 
     public async Task<Guid?> TryGetCaseStatusIdAsync(string code, CancellationToken ct = default)
     {
-        var cacheKey = $"CaseStatus:{code}";
+        var cacheKey = $"{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}:CaseStatus:{code}";
 
         if (_cache.TryGetValue(cacheKey, out Guid cachedId))
         {
@@ -72,7 +72,7 @@ public class StatusLookupService : IStatusLookupService
 
     public async Task<Guid?> TryGetDispositionTypeIdAsync(string code, CancellationToken ct = default)
     {
-        var cacheKey = $"DispositionType:{code}";
+        var cacheKey = $"{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}:DispositionType:{code}";
 
         if (_cache.TryGetValue(cacheKey, out Guid cachedId))
         {
@@ -105,7 +105,7 @@ public class StatusLookupService : IStatusLookupService
 
     public async Task<Guid?> TryGetViolationTypeIdAsync(string code, CancellationToken ct = default)
     {
-        var cacheKey = $"ViolationType:{code}";
+        var cacheKey = $"{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}:ViolationType:{code}";
 
         if (_cache.TryGetValue(cacheKey, out Guid cachedId))
         {
@@ -138,7 +138,7 @@ public class StatusLookupService : IStatusLookupService
 
     public async Task<Guid?> TryGetHearingStatusIdAsync(string code, CancellationToken ct = default)
     {
-        var cacheKey = $"HearingStatus:{code}";
+        var cacheKey = $"{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}:HearingStatus:{code}";
 
         if (_cache.TryGetValue(cacheKey, out Guid cachedId))
         {
@@ -171,7 +171,7 @@ public class StatusLookupService : IStatusLookupService
 
     public async Task<Guid?> TryGetHearingOutcomeIdAsync(string code, CancellationToken ct = default)
     {
-        var cacheKey = $"HearingOutcome:{code}";
+        var cacheKey = $"{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}:HearingOutcome:{code}";
 
         if (_cache.TryGetValue(cacheKey, out Guid cachedId))
         {

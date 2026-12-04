@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using TruLoad.Backend.Common;
 using TruLoad.Backend.Common.Constants;
 using TruLoad.Backend.Data;
 using TruLoad.Backend.DTOs.Reporting;
@@ -70,6 +71,16 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Value = "Overloaded", Label = "Overloaded" }
     ];
 
+    /// <summary>Gross vs axle overload split (Common.OverloadTypes). Traffic Act tenants mostly use Gross.</summary>
+    private static readonly List<ReportFilterOption> OverloadTypeOptions =
+    [
+        new() { Value = OverloadTypes.FilterAny, Label = "Any overload" },
+        new() { Value = OverloadTypes.FilterGross, Label = "Gross (GVW)" },
+        new() { Value = OverloadTypes.FilterAxle, Label = "Axle" },
+        new() { Value = OverloadTypes.FilterAxleOnly, Label = "Axle only (GVW within limit)" },
+        new() { Value = OverloadTypes.FilterBoth, Label = "Gross and axle" }
+    ];
+
     /// <summary>Station/County/Sub County drill-down + weighing type/compliance status - the full set, for reports whose query applies all of them.</summary>
     private static readonly List<ReportFilterDefinition> StandardWeighingFilters =
     [
@@ -78,7 +89,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "subcountyId", Label = "Sub County", Kind = "subcounty" },
         new() { Key = "roadId", Label = "Road", Kind = "road" },
         new() { Key = "weighingType", Label = "Weighing Type", Kind = "select", Options = WeighingTypeOptions },
-        new() { Key = "controlStatus", Label = "Compliance Status", Kind = "select", Options = ControlStatusOptions }
+        new() { Key = "controlStatus", Label = "Compliance Status", Kind = "select", Options = ControlStatusOptions },
+        new() { Key = "overloadType", Label = "Overload Type", Kind = "select", Options = OverloadTypeOptions }
     ];
 
     /// <summary>Station/County/Sub County drill-down only, for reports whose query doesn't apply a weighing-type/compliance-status filter.</summary>
@@ -106,7 +118,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Station", Label = "Station" },
         new() { Key = "Total Vehicles", Label = "Total Vehicles" },
         new() { Key = "Compliant", Label = "Compliant" },
-        new() { Key = "Overloaded", Label = "Overloaded" },
+        new() { Key = "Overloaded", Label = "Overloaded (GVW)" },
+        new() { Key = "Axle Overloads", Label = "Axle Overloads" },
         new() { Key = "Compliance %", Label = "Compliance %" },
         new() { Key = "Total Overload (kg)", Label = "Total Overload (kg)" },
         new() { Key = "Avg GVW (kg)", Label = "Average GVW (kg)" }
@@ -138,7 +151,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Date", Label = "Date" },
         new() { Key = "Total Weighed", Label = "Total Weighed" },
         new() { Key = "Compliant", Label = "Compliant" },
-        new() { Key = "Overloaded", Label = "Overloaded" },
+        new() { Key = "Overloaded", Label = "Overloaded (GVW)" },
+        new() { Key = "Axle Overloads", Label = "Axle Overloads" },
         new() { Key = "Sent to Yard", Label = "Sent to Yard" },
         new() { Key = "Compliance %", Label = "Compliance %" },
         new() { Key = "Avg Overload (kg)", Label = "Average Overload (kg)" },
@@ -168,7 +182,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Code", Label = "Station Code" },
         new() { Key = "Total Vehicles", Label = "Total Vehicles" },
         new() { Key = "Compliant", Label = "Compliant" },
-        new() { Key = "Overloaded", Label = "Overloaded" },
+        new() { Key = "Overloaded", Label = "Overloaded (GVW)" },
+        new() { Key = "Axle Overloads", Label = "Axle Overloads" },
         new() { Key = "Compliance %", Label = "Compliance %" },
         new() { Key = "Sent to Yard", Label = "Sent to Yard" },
         new() { Key = "Total Overload (kg)", Label = "Total Overload (kg)" },
@@ -184,7 +199,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Total Weighings", Label = "Total Weighings" },
         new() { Key = "Unique Vehicles", Label = "Unique Vehicles" },
         new() { Key = "Compliant", Label = "Compliant" },
-        new() { Key = "Overloaded", Label = "Overloaded" },
+        new() { Key = "Overloaded", Label = "Overloaded (GVW)" },
+        new() { Key = "Axle Overloads", Label = "Axle Overloads" },
         new() { Key = "Compliance %", Label = "Compliance %" },
         new() { Key = "Total Overload (kg)", Label = "Total Overload (kg)" },
         new() { Key = "Avg Overload (kg)", Label = "Average Overload (kg)" },
@@ -332,6 +348,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             query = query.Where(w => w.WeighingType == filters.WeighingType);
         if (!string.IsNullOrEmpty(filters.ControlStatus))
             query = ApplyControlStatusFilter(query, filters.ControlStatus);
+        query = OverloadTypes.ApplyFilter(query, filters.OverloadType);
 
         return query;
     }
@@ -426,17 +443,23 @@ public class WeighingReportGenerator : BaseReportGenerator
             query = query.Where(w => w.WeighingType == filters.WeighingType);
         if (!string.IsNullOrEmpty(filters.ControlStatus))
             query = ApplyControlStatusFilter(query, filters.ControlStatus);
+        query = OverloadTypes.ApplyFilter(query, filters.OverloadType);
 
         var rows = await query
             .Include(w => w.Station)
-            .GroupBy(w => new { w.WeighedAt.Date, w.StationId, StationName = w.Station!.Name })
+            // East Africa Time calendar day, like the dashboard (the UTC date put weighings from
+            // 00:00 to 03:00 EAT on the previous day).
+            .GroupBy(w => new { Date = w.WeighedAt.AddHours(3).Date, w.StationId, StationName = w.Station!.Name })
             .Select(g => new
             {
                 Date = g.Key.Date,
                 StationName = g.Key.StationName,
                 TotalVehicles = g.Count(),
                 Compliant = g.Count(x => x.IsCompliant),
-                Overloaded = g.Count(x => !x.IsCompliant),
+                Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
+                                         || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
+                AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
+                                             || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 TotalOverloadKg = g.Where(x => x.OverloadKg > 0).Sum(x => x.OverloadKg),
                 AvgGvwKg = (int)g.Average(x => x.GvwMeasuredKg),
                 TotalFeesUsd = g.Sum(x => x.TotalFeeUsd),
@@ -448,7 +471,7 @@ public class WeighingReportGenerator : BaseReportGenerator
 
         var headers = new[]
         {
-            "Date", "Station", "Total Vehicles", "Compliant", "Overloaded",
+            "Date", "Station", "Total Vehicles", "Compliant", "Overloaded", "Axle Overloads",
             "Compliance %", "Total Overload (kg)", "Avg GVW (kg)", $"Total Fees ({currency})"
         };
 
@@ -459,6 +482,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             r.TotalVehicles.ToString(),
             r.Compliant.ToString(),
             r.Overloaded.ToString(),
+            r.AxleOverloads.ToString(),
             r.TotalVehicles > 0
                 ? $"{(decimal)r.Compliant / r.TotalVehicles * 100:F1}%"
                 : "0.0%",
@@ -469,7 +493,7 @@ public class WeighingReportGenerator : BaseReportGenerator
 
         var outputHeaders = headers;
         List<string[]> outputRows = csvRows.ToList();
-        int[]? pctIdx = [5]; // "Compliance %"
+        int[]? pctIdx = [Array.IndexOf(headers, "Compliance %")];
 
         if (!filters.UseDefaults)
         {
@@ -506,6 +530,7 @@ public class WeighingReportGenerator : BaseReportGenerator
         var grandTotalVehicles = rows.Sum(r => r.TotalVehicles);
         var grandCompliant = rows.Sum(r => r.Compliant);
         var grandOverloaded = rows.Sum(r => r.Overloaded);
+        var grandAxleOverloads = rows.Sum(r => r.AxleOverloads);
 
         var doc = new DailySummaryDocument
         {
@@ -518,7 +543,8 @@ public class WeighingReportGenerator : BaseReportGenerator
             [
                 ("Total Vehicles", FormatNumber(grandTotalVehicles)),
                 ("Compliant", FormatNumber(grandCompliant)),
-                ("Overloaded", FormatNumber(grandOverloaded)),
+                ("Overloaded (GVW)", FormatNumber(grandOverloaded)),
+                ("Axle Overloads", FormatNumber(grandAxleOverloads)),
                 ("Compliance Rate", grandTotalVehicles > 0
                     ? $"{(decimal)grandCompliant / grandTotalVehicles * 100:F1}%"
                     : "N/A")
@@ -559,6 +585,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             query = query.Where(w => w.WeighingType == filters.WeighingType);
         if (!string.IsNullOrEmpty(filters.ControlStatus))
             query = ApplyControlStatusFilter(query, filters.ControlStatus);
+        query = OverloadTypes.ApplyFilter(query, filters.OverloadType);
 
         var transactions = await query
             .Include(w => w.Vehicle).ThenInclude(v => v!.AxleConfiguration)
@@ -727,6 +754,8 @@ public class WeighingReportGenerator : BaseReportGenerator
                 w.GvwMeasuredKg,
                 w.OverloadKg,
                 w.ControlStatus,
+                w.OverloadType,
+                w.AxleOverloadKg,
                 StationName = w.Station != null ? w.Station.Name : "-",
                 StationCountyName = w.Station != null && w.Station.County != null ? w.Station.County.Name : "-",
                 StationSubcountyName = w.Station != null && w.Station.Subcounty != null ? w.Station.Subcounty.Name : "-",
@@ -737,16 +766,27 @@ public class WeighingReportGenerator : BaseReportGenerator
             })
             .ToListAsync(ct);
 
-        var headers = new[]
+        // KURA's template (Traffic Act) counts gross overloads only and keeps its exact columns.
+        // A tenant that also enforces the EAC Act ("split" mode, e.g. KeNHA) gets the axle
+        // figures appended after the template columns, so the template layout never shifts.
+        var splitMode = (filters.OverloadReportingMode
+                         ?? await OverloadReportingMode.ResolveAsync(_context, Guid.Empty, ct))
+                        == OverloadReportingMode.Split;
+
+        var templateHeaders = new[]
         {
             "S/No.", "Reg No.", "Station", "No. of Axle", "Legal", "Actual", "Overload",
             "% Gross Overload", "Overloaded", "Status", "County", "Sub County", "Road"
         };
+        var headers = splitMode
+            ? templateHeaders.Concat(new[] { "Axle Overload (kg)", "Overload Type" }).ToArray()
+            : templateHeaders;
         const int statusColumnIndex = 9;
 
         var rows = new List<string[]>();
         var bucketWeighed = new SortedDictionary<int, int>();
         var bucketOverloaded = new SortedDictionary<int, int>();
+        var bucketAxleOverloaded = new SortedDictionary<int, int>();
         var serial = 1;
 
         foreach (var t in transactions)
@@ -755,9 +795,11 @@ public class WeighingReportGenerator : BaseReportGenerator
                 ? (decimal)t.OverloadKg / t.GvwPermissibleKg * 100
                 : 0m;
             var isOverloaded = t.OverloadKg > 0;
-            var sampleStatus = ReportStatusColors.ToSampleTemplateStatus(t.ControlStatus);
+            var sampleStatus = ReportStatusColors.ToSampleTemplateStatus(t.ControlStatus, t.GvwMeasuredKg, t.GvwPermissibleKg, t.OverloadKg);
 
-            rows.Add(new[]
+            var isAxleOverloaded = OverloadTypes.IsAxle(t.OverloadType)
+                                    || (t.OverloadType == null && t.ControlStatus == "Warning");
+            var row = new List<string>
             {
                 serial.ToString(),
                 t.VehicleRegNumber,
@@ -772,7 +814,13 @@ public class WeighingReportGenerator : BaseReportGenerator
                 !string.IsNullOrWhiteSpace(t.LocationCounty) ? t.LocationCounty : t.StationCountyName,
                 !string.IsNullOrWhiteSpace(t.LocationSubcounty) ? t.LocationSubcounty : t.StationSubcountyName,
                 t.TransactionRoadName ?? t.StationRoadName
-            });
+            };
+            if (splitMode)
+            {
+                row.Add(t.AxleOverloadKg > 0 ? FormatNumber(t.AxleOverloadKg) : "0");
+                row.Add(OverloadTypes.Label(t.OverloadType));
+            }
+            rows.Add(row.ToArray());
 
             // Bucket by axle count (2-6 exact, 7+ grouped) to mirror the sample's
             // "N Axle Truck" vehicle-type breakdown; 0/1 (unclassified/no axle config) is its own bucket.
@@ -780,6 +828,8 @@ public class WeighingReportGenerator : BaseReportGenerator
             bucketWeighed[bucket] = bucketWeighed.GetValueOrDefault(bucket) + 1;
             if (isOverloaded)
                 bucketOverloaded[bucket] = bucketOverloaded.GetValueOrDefault(bucket) + 1;
+            if (isAxleOverloaded)
+                bucketAxleOverloaded[bucket] = bucketAxleOverloaded.GetValueOrDefault(bucket) + 1;
 
             serial++;
         }
@@ -808,28 +858,36 @@ public class WeighingReportGenerator : BaseReportGenerator
         }
         vehicleTypeRows.Add(new[] { "", "Total", totalWeighed.ToString(), totalWeighed > 0 ? "100.00%" : "0.00%" });
 
-        var overloadHeaders = new[]
-        {
-            "Type of Vehicle", "No. of Vehicles Weighed", "No. of Vehicles Overloaded by GVW", "% Overloaded by GVW"
-        };
+        var overloadHeaders = splitMode
+            ? new[]
+            {
+                "Type of Vehicle", "No. of Vehicles Weighed", "No. of Vehicles Overloaded by GVW", "% Overloaded by GVW",
+                "No. of Vehicles Overloaded by Axle", "% Overloaded by Axle"
+            }
+            : new[]
+            {
+                "Type of Vehicle", "No. of Vehicles Weighed", "No. of Vehicles Overloaded by GVW", "% Overloaded by GVW"
+            };
+        static string Pct(int part, int whole) => whole > 0 ? $"{(decimal)part / whole * 100:F2}%" : "0.00%";
         var overloadRows = new List<string[]>();
         var totalOverloaded = 0;
+        var totalAxleOverloaded = 0;
         foreach (var bucket in bucketWeighed.Keys)
         {
             var count = bucketWeighed[bucket];
             var overloadedCount = bucketOverloaded.GetValueOrDefault(bucket);
+            var axleOverloadedCount = bucketAxleOverloaded.GetValueOrDefault(bucket);
             totalOverloaded += overloadedCount;
-            overloadRows.Add(new[]
-            {
-                BucketLabel(bucket), count.ToString(), overloadedCount.ToString(),
-                count > 0 ? $"{(decimal)overloadedCount / count * 100:F2}%" : "0.00%"
-            });
+            totalAxleOverloaded += axleOverloadedCount;
+            overloadRows.Add(splitMode
+                ? new[] { BucketLabel(bucket), count.ToString(), overloadedCount.ToString(), Pct(overloadedCount, count),
+                          axleOverloadedCount.ToString(), Pct(axleOverloadedCount, count) }
+                : new[] { BucketLabel(bucket), count.ToString(), overloadedCount.ToString(), Pct(overloadedCount, count) });
         }
-        overloadRows.Add(new[]
-        {
-            "Total", totalWeighed.ToString(), totalOverloaded.ToString(),
-            totalWeighed > 0 ? $"{(decimal)totalOverloaded / totalWeighed * 100:F2}%" : "0.00%"
-        });
+        overloadRows.Add(splitMode
+            ? new[] { "Total", totalWeighed.ToString(), totalOverloaded.ToString(), Pct(totalOverloaded, totalWeighed),
+                      totalAxleOverloaded.ToString(), Pct(totalAxleOverloaded, totalWeighed) }
+            : new[] { "Total", totalWeighed.ToString(), totalOverloaded.ToString(), Pct(totalOverloaded, totalWeighed) });
 
         var legend = new[]
         {
@@ -966,15 +1024,19 @@ public class WeighingReportGenerator : BaseReportGenerator
             query = query.Where(w => w.WeighingType == filters.WeighingType);
         if (!string.IsNullOrEmpty(filters.ControlStatus))
             query = ApplyControlStatusFilter(query, filters.ControlStatus);
+        query = OverloadTypes.ApplyFilter(query, filters.OverloadType);
 
         var dailyData = await query
-            .GroupBy(w => w.WeighedAt.Date)
+            .GroupBy(w => w.WeighedAt.AddHours(3).Date) // East Africa Time day
             .Select(g => new
             {
                 Date = g.Key,
                 Total = g.Count(),
                 Compliant = g.Count(x => x.IsCompliant),
-                Overloaded = g.Count(x => !x.IsCompliant),
+                Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
+                                         || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
+                AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
+                                             || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 SentToYard = g.Count(x => x.IsSentToYard),
                 AvgOverloadKg = g.Where(x => x.OverloadKg > 0).Any()
                     ? (int)g.Where(x => x.OverloadKg > 0).Average(x => x.OverloadKg) : 0,
@@ -986,7 +1048,7 @@ public class WeighingReportGenerator : BaseReportGenerator
 
         var headers = new[]
         {
-            "Date", "Total Weighed", "Compliant", "Overloaded", "Sent to Yard",
+            "Date", "Total Weighed", "Compliant", "Overloaded", "Axle Overloads", "Sent to Yard",
             "Compliance %", "Avg Overload (kg)", "Max Overload (kg)"
         };
 
@@ -996,6 +1058,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             d.Total.ToString(),
             d.Compliant.ToString(),
             d.Overloaded.ToString(),
+            d.AxleOverloads.ToString(),
             d.SentToYard.ToString(),
             d.Total > 0 ? $"{(decimal)d.Compliant / d.Total * 100:F1}%" : "0.0%",
             FormatNumber(d.AvgOverloadKg),
@@ -1004,7 +1067,7 @@ public class WeighingReportGenerator : BaseReportGenerator
 
         var outputHeaders = headers;
         List<string[]> outputRows = csvRows.ToList();
-        int[]? pctIdx = [5]; // "Compliance %"
+        int[]? pctIdx = [Array.IndexOf(headers, "Compliance %")];
 
         if (!filters.UseDefaults)
         {
@@ -1071,7 +1134,10 @@ public class WeighingReportGenerator : BaseReportGenerator
             .Where(w => w.DeletedAt == null)
             .Where(w => w.WeighedAt >= from && w.WeighedAt <= to)
             .Where(w => w.CaptureStatus == "captured")
-            .Where(w => !w.IsCompliant);
+            // Weighings with an axle group overload (stored type axle or both; rows not yet
+            // backfilled fall back to the old non-compliant test).
+            .Where(w => w.OverloadType == OverloadTypes.Axle || w.OverloadType == OverloadTypes.Both
+                        || (w.OverloadType == null && !w.IsCompliant));
 
         if (!string.IsNullOrEmpty(filters.StationId) && Guid.TryParse(filters.StationId, out var stationId))
             baseQuery = baseQuery.Where(w => w.StationId == stationId);
@@ -1086,12 +1152,15 @@ public class WeighingReportGenerator : BaseReportGenerator
                 (w.RoadId.HasValue && w.RoadId == roadId) ||
                 (!w.RoadId.HasValue && w.Station != null && w.Station.RoadId == roadId));
 
-        var overloadedTxIds = await baseQuery.Select(w => w.Id).ToListAsync(ct);
-
+        // EXISTS subquery rather than loading every matching id into an IN list.
         var axleData = await _context.Set<WeighingAxle>()
             .Where(a => a.DeletedAt == null)
-            .Where(a => overloadedTxIds.Contains(a.WeighingId))
-            .Where(a => a.MeasuredWeightKg > a.PermissibleWeightKg)
+            .Where(a => baseQuery.Any(w => w.Id == a.WeighingId))
+            // An axle is listed when its group was over the limit stored at weighing time (group
+            // tolerance applied); older rows without a stored limit keep the per-axle test.
+            .Where(a => a.GroupPermissibleWeightKg.HasValue
+                ? a.GroupAggregateWeightKg > a.GroupPermissibleWeightKg
+                : a.MeasuredWeightKg > a.PermissibleWeightKg)
             .Include(a => a.AxleConfiguration)
             .Include(a => a.WeighingTransaction).ThenInclude(w => w!.Station)
             .Include(a => a.WeighingTransaction).ThenInclude(w => w!.Vehicle)
@@ -1233,7 +1302,10 @@ public class WeighingReportGenerator : BaseReportGenerator
                 StationCode = g.Key.StationCode,
                 TotalVehicles = g.Count(),
                 Compliant = g.Count(x => x.IsCompliant),
-                Overloaded = g.Count(x => !x.IsCompliant),
+                Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
+                                         || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
+                AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
+                                             || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 SentToYard = g.Count(x => x.IsSentToYard),
                 TotalOverloadKg = g.Where(x => x.OverloadKg > 0).Sum(x => (long)x.OverloadKg),
                 AvgGvwKg = (int)g.Average(x => x.GvwMeasuredKg),
@@ -1250,7 +1322,7 @@ public class WeighingReportGenerator : BaseReportGenerator
 
         var headers = new[]
         {
-            "Station", "Code", "Total Vehicles", "Compliant", "Overloaded",
+            "Station", "Code", "Total Vehicles", "Compliant", "Overloaded", "Axle Overloads",
             "Compliance %", "Sent to Yard", "Total Overload (kg)", "Avg GVW (kg)",
             "Max Overload (kg)", "Reweighs", $"Fees ({currency})"
         };
@@ -1262,6 +1334,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             s.TotalVehicles.ToString(),
             s.Compliant.ToString(),
             s.Overloaded.ToString(),
+            s.AxleOverloads.ToString(),
             s.TotalVehicles > 0
                 ? $"{(decimal)s.Compliant / s.TotalVehicles * 100:F1}%"
                 : "0.0%",
@@ -1275,7 +1348,7 @@ public class WeighingReportGenerator : BaseReportGenerator
 
         var outputHeaders = headers;
         List<string[]> outputRows = csvRows.ToList();
-        int[]? pctIdx = [5]; // "Compliance %"
+        int[]? pctIdx = [Array.IndexOf(headers, "Compliance %")];
 
         if (!filters.UseDefaults)
         {
@@ -1366,7 +1439,10 @@ public class WeighingReportGenerator : BaseReportGenerator
                 TransporterCode = g.Key.TransporterCode,
                 TotalWeighings = g.Count(),
                 Compliant = g.Count(x => x.IsCompliant),
-                Overloaded = g.Count(x => !x.IsCompliant),
+                Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
+                                         || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
+                AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
+                                             || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 TotalOverloadKg = g.Where(x => x.OverloadKg > 0).Sum(x => (long)x.OverloadKg),
                 AvgOverloadKg = g.Where(x => x.OverloadKg > 0).Any()
                     ? (int)g.Where(x => x.OverloadKg > 0).Average(x => x.OverloadKg) : 0,
@@ -1382,7 +1458,7 @@ public class WeighingReportGenerator : BaseReportGenerator
         var headers = new[]
         {
             "Transporter", "Code", "Total Weighings", "Unique Vehicles", "Compliant",
-            "Overloaded", "Compliance %", "Total Overload (kg)", "Avg Overload (kg)",
+            "Overloaded", "Axle Overloads", "Compliance %", "Total Overload (kg)", "Avg Overload (kg)",
             "Sent to Yard", $"Fees ({currency})"
         };
 
@@ -1394,6 +1470,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             t.UniqueVehicles.ToString(),
             t.Compliant.ToString(),
             t.Overloaded.ToString(),
+            t.AxleOverloads.ToString(),
             t.TotalWeighings > 0
                 ? $"{(decimal)t.Compliant / t.TotalWeighings * 100:F1}%"
                 : "0.0%",
@@ -1405,7 +1482,7 @@ public class WeighingReportGenerator : BaseReportGenerator
 
         var outputHeaders = headers;
         List<string[]> outputRows = csvRows.ToList();
-        int[]? pctIdx = [6]; // "Compliance %"
+        int[]? pctIdx = [Array.IndexOf(headers, "Compliance %")];
 
         if (!filters.UseDefaults)
         {
@@ -1485,6 +1562,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             query = query.Where(w => w.WeighingType == filters.WeighingType);
         if (!string.IsNullOrEmpty(filters.ControlStatus))
             query = ApplyControlStatusFilter(query, filters.ControlStatus);
+        query = OverloadTypes.ApplyFilter(query, filters.OverloadType);
 
         var overloaded = await query
             .Include(w => w.Vehicle).ThenInclude(v => v!.AxleConfiguration)

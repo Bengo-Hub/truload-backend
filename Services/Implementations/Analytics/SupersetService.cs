@@ -305,7 +305,7 @@ RULES:
 5. Always add LIMIT 1000 at the end.
 6. Use table aliases (e.g., wt for weighing_transactions).
 7. For date filters, use: created_at >= CURRENT_DATE - INTERVAL '30 days'
-8. Use is_compliant = true/false for compliance checks.
+8. Use ""IsCompliant"" = true/false for compliance checks. Overloads: gross (GVW) overload is overload_type IN ('gross','both'); axle overload is overload_type IN ('axle','both'). Traffic Act questions mean gross overloads unless axle is asked for.
 9. For counts, use: SELECT COUNT(*) as total FROM ...
 10. For aggregations, use meaningful column aliases.
 
@@ -466,9 +466,13 @@ weighing_transactions (
   ""OriginId"" UUID FK NULL, ""DestinationId"" UUID FK NULL, ""CargoId"" UUID FK NULL,
   ""IsCompliant"" BOOLEAN, ""IsSentToYard"" BOOLEAN, ""ToleranceApplied"" BOOLEAN,
   ""ReweighCycleNo"" INT, ""CaptureStatus"" VARCHAR,
+  overload_type VARCHAR ('none','gross','axle','both'; gross = GVW over its limit after tolerance,
+    axle = an axle group over its limit after tolerance while GVW is inside, both = both),
+  axle_overload_kg INT (worst axle group overload after tolerance), axle_groups_overloaded_count INT,
   created_at TIMESTAMPTZ, deleted_at TIMESTAMPTZ NULL
 )
-NOTE: weighing_axles has no overload_kg column; compute as (measured_weight_kg - permissible_weight_kg)
+NOTE: overload_kg is the GROSS (GVW) overload only. weighing_axles has no overload_kg column; group
+results are group_aggregate_weight_kg minus group_permissible_weight_kg (the stored group limit).
 
 drivers (
   id UUID PK, full_names VARCHAR, surname VARCHAR, id_number VARCHAR,

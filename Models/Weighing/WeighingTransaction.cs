@@ -85,6 +85,25 @@ public class WeighingTransaction : TenantAwareEntity
     public int OverloadKg { get; set; }
 
     /// <summary>
+    /// What was overloaded, decided once at compliance time: none, gross, axle or both
+    /// (see <see cref="TruLoad.Backend.Common.OverloadTypes"/>). Axle means at least one axle group
+    /// is over its limit after tolerance and beyond the operational allowance. Null only on rows
+    /// weighed before this column existed and not yet backfilled.
+    /// </summary>
+    [MaxLength(10)]
+    public string? OverloadType { get; set; }
+
+    /// <summary>
+    /// Largest axle group overload in kg after group tolerance (0 when no group is over).
+    /// </summary>
+    public int AxleOverloadKg { get; set; }
+
+    /// <summary>
+    /// Number of axle groups over their limit beyond the operational allowance.
+    /// </summary>
+    public int AxleGroupsOverloadedCount { get; set; }
+
+    /// <summary>
     /// Current status of the transaction (e.g., "Compliant", "Overload", "Charged").
     /// </summary>
     [MaxLength(50)]

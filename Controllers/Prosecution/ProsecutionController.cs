@@ -51,6 +51,7 @@ public class ProsecutionController : ControllerBase
             .ToListAsync(ct);
 
         string? Get(string key) => settings.FirstOrDefault(s => s.SettingKey == key)?.SettingValue;
+        var settlement = await TruLoad.Backend.Common.SettlementSettings.LoadAsync(_context, _tenantContext.OrganizationId, ct);
 
         var defaults = new
         {
@@ -59,6 +60,11 @@ public class ProsecutionController : ControllerBase
             defaultCountyId = Get(SettingKeys.ProsecutionDefaultCountyId),
             defaultSubcountyId = Get(SettingKeys.ProsecutionDefaultSubCountyId),
             defaultRoadId = Get(SettingKeys.ProsecutionDefaultRoadId),
+            settlementRequiredBeforeInvoice = settlement.RequiredBeforeInvoice,
+            settlementRequiredIsDefault = settlement.RequiredIsDefault,
+            repeatOffenderBasis = settlement.RepeatOffenderBasis,
+            settlementOffenceTextDriver = settlement.OffenceTextDriver,
+            settlementOffenceTextOwner = settlement.OffenceTextOwner,
         };
         return Ok(defaults);
     }
@@ -101,6 +107,30 @@ public class ProsecutionController : ControllerBase
         UpdateOrAdd(SettingKeys.ProsecutionDefaultCountyId, request.DefaultCountyId, "Default County");
         UpdateOrAdd(SettingKeys.ProsecutionDefaultSubCountyId, request.DefaultSubcountyId, "Default Subcounty");
         UpdateOrAdd(SettingKeys.ProsecutionDefaultRoadId, request.DefaultRoadId, "Default Road");
+
+        // Settlement settings live on the organisation, so each tenant sets its own.
+        if (request.SettlementRequiredBeforeInvoice.HasValue || request.RepeatOffenderBasis != null
+            || request.SettlementOffenceTextDriver != null || request.SettlementOffenceTextOwner != null)
+        {
+            if (request.RepeatOffenderBasis is not (null or TruLoad.Backend.Common.SettlementSettings.RepeatBasisVehicle
+                    or TruLoad.Backend.Common.SettlementSettings.RepeatBasisVehicleOrParty))
+                return BadRequest(new { message = "repeatOffenderBasis must be 'vehicle' or 'vehicle_or_party'." });
+
+            var org = await _context.Organizations.FirstOrDefaultAsync(o => o.Id == _tenantContext.OrganizationId, ct);
+            if (org == null)
+                return NotFound(new { message = "Organisation not found." });
+
+            var changes = new Dictionary<string, string>();
+            if (request.SettlementRequiredBeforeInvoice.HasValue)
+                changes[TruLoad.Backend.Common.SettlementSettings.RequiredBeforeInvoiceKey] = request.SettlementRequiredBeforeInvoice.Value ? "true" : "false";
+            if (request.RepeatOffenderBasis != null)
+                changes[TruLoad.Backend.Common.SettlementSettings.RepeatOffenderBasisKey] = request.RepeatOffenderBasis;
+            if (request.SettlementOffenceTextDriver != null)
+                changes[TruLoad.Backend.Common.SettlementSettings.OffenceTextDriverKey] = request.SettlementOffenceTextDriver.Trim();
+            if (request.SettlementOffenceTextOwner != null)
+                changes[TruLoad.Backend.Common.SettlementSettings.OffenceTextOwnerKey] = request.SettlementOffenceTextOwner.Trim();
+            org.MetadataJson = TruLoad.Backend.Common.OrganizationMetadataHelper.MergeMetadata(org.MetadataJson, changes);
+        }
 
         await _context.SaveChangesAsync(ct);
         return Ok(new { message = "Prosecution defaults updated successfully" });

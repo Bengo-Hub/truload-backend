@@ -517,6 +517,8 @@ builder.Services.AddScoped<IComplianceCertificateService, ComplianceCertificateS
 
 // Prosecution services
 builder.Services.AddScoped<IProsecutionService, ProsecutionService>();
+builder.Services.AddScoped<TruLoad.Backend.Services.Implementations.Prosecution.SignatureService>();
+builder.Services.AddScoped<TruLoad.Backend.Services.Implementations.Prosecution.SettlementService>();
 
 // Financial services
 builder.Services.AddScoped<IInvoiceService, InvoiceService>();
@@ -578,6 +580,7 @@ builder.Services.AddHttpClient<IGeocodingService, GeocodingService>((sp, c) =>
     c.Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds);
 });
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.GeocodeBackfillJob>();
+builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.OverloadTypeBackfillJob>();
 
 // Yard services
 builder.Services.AddScoped<IYardService, YardService>();
@@ -1080,6 +1083,18 @@ Hangfire.RecurringJob.AddOrUpdate<TruLoad.Backend.Services.BackgroundJobs.Report
     "report-schedule-runner",
     job => job.ExecuteAsync(),
     "*/5 * * * *", // Every 5 minutes — checks for due reports
+    new Hangfire.RecurringJobOptions
+    {
+        TimeZone = TimeZoneInfo.Utc,
+        QueueName = "default"
+    });
+
+// Classifies legacy weighings as gross / axle / both overloads. Bounded per run; once every row
+// has a type each hourly run is a single index probe.
+Hangfire.RecurringJob.AddOrUpdate<TruLoad.Backend.Services.BackgroundJobs.OverloadTypeBackfillJob>(
+    "overload-type-backfill",
+    j => j.ExecuteAsync(default),
+    "15 * * * *",
     new Hangfire.RecurringJobOptions
     {
         TimeZone = TimeZoneInfo.Utc,

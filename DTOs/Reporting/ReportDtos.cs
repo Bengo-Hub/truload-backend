@@ -151,6 +151,13 @@ public class ReportFilterParams
     public string? WeighingType { get; set; }
     /// <summary>Control status filter (e.g. LEGAL, OVERLOAD, WARNING) for weighing reports.</summary>
     public string? ControlStatus { get; set; }
+    /// <summary>Gross / axle overload filter: any, gross, gross_only, axle, axle_only or both (Common.OverloadTypes).</summary>
+    public string? OverloadType { get; set; }
+    /// <summary>
+    /// The tenant's overload reporting mode ("gross" or "split", Common.OverloadReportingMode),
+    /// resolved by the caller. Null means resolve from the database's default Act.
+    /// </summary>
+    public string? OverloadReportingMode { get; set; }
     /// <summary>User ID filter (Guid string) - e.g. the Transaction Event Log report's "filtered by user" requirement.</summary>
     public string? UserId { get; set; }
     /// <summary>Ticket/transaction-reference substring filter - e.g. the Transaction Event Log report's "filtered by ... transaction reference" requirement.</summary>

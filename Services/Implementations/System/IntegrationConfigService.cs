@@ -140,7 +140,7 @@ public class IntegrationConfigService : IIntegrationConfigService
         await _context.SaveChangesAsync(ct);
 
         // Invalidate cache for this tenant + provider
-        _cache.Remove($"integration:credentials:{_tenantContext.OrganizationCode}:{request.ProviderName}");
+        _cache.Remove($"integration:credentials:{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}:{_tenantContext.OrganizationCode}:{request.ProviderName}");
 
         _logger.LogInformation("Integration config created/updated for provider {Provider}", request.ProviderName);
 
@@ -149,7 +149,7 @@ public class IntegrationConfigService : IIntegrationConfigService
 
     public async Task<Dictionary<string, string>> GetDecryptedCredentialsAsync(string providerName, CancellationToken ct = default)
     {
-        var cacheKey = $"integration:credentials:{_tenantContext.OrganizationCode}:{providerName}";
+        var cacheKey = $"integration:credentials:{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}:{_tenantContext.OrganizationCode}:{providerName}";
 
         if (_cache.TryGetValue(cacheKey, out Dictionary<string, string>? cached) && cached != null)
             return cached;

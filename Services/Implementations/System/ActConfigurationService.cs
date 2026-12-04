@@ -21,7 +21,10 @@ public class ActConfigurationService : IActConfigurationService
     private readonly ISettingsService _settingsService;
     private readonly ILogger<ActConfigurationService> _logger;
 
-    private const string CacheKeyPrefix = "ActConfig_";
+    // Scoped to the database: one API process serves the shared database and dedicated tenant
+    // databases (KURA live on kuraweigh, the test site on truload), whose Acts, tolerances and fee
+    // schedules can differ. A process-wide key let one database's cached values answer for another.
+    private string CacheKeyPrefix => $"ActConfig_{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}_";
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(30);
 
     public ActConfigurationService(

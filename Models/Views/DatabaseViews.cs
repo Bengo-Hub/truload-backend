@@ -245,10 +245,27 @@ public class MvDailyWeighingStats : ITenantAware
     /// includes axle-only warnings too (that conflation was a confirmed dashboard-stats bug).</summary>
     public long OverloadedCount { get; set; }
 
+    /// <summary>Gross (GVW) overloads: overload type gross or both.</summary>
+    public long GrossOverloadCount { get; set; }
+
+    /// <summary>Axle group overloads: overload type axle or both.</summary>
+    public long AxleOverloadCount { get; set; }
+
+    /// <summary>Axle group overload with the gross weight inside tolerance.</summary>
+    public long AxleOnlyOverloadCount { get; set; }
+
+    /// <summary>Gross and axle group both over.</summary>
+    public long BothOverloadCount { get; set; }
+
     public long SentToYardCount { get; set; }
     public decimal? AvgGvwMeasured { get; set; }
     public decimal? AvgOverload { get; set; }
     public decimal? MaxOverload { get; set; }
+    public long? GrossOverloadKgSum { get; set; }
+    public long GrossOverloadKgCount { get; set; }
+    public long? AxleOverloadKgSum { get; set; }
+    public long AxleOverloadKgCount { get; set; }
+    public int? MaxAxleOverload { get; set; }
     /// <summary>Sum of total_fee_usd, in USD.</summary>
     public decimal? TotalFeesCollected { get; set; }
     public decimal? TotalFeesKes { get; set; }

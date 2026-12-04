@@ -373,9 +373,17 @@ public class ReceiptService : IReceiptService
 
         caseRegister.CaseStatusId = closedStatusId;
         caseRegister.DispositionTypeId = paidDispositionId;
+        // A case paid after a signed out-of-court settlement is recorded as settled out of court.
+        var settlementNos = await _context.CaseSettlements
+            .Where(s => s.CaseRegisterId == caseRegister.Id && s.Status == TruLoad.Backend.Models.Prosecution.SettlementStatuses.Confirmed)
+            .Select(s => s.DocumentNumber)
+            .ToListAsync();
+        var settledText = settlementNos.Count > 0
+            ? $" Settled out of court (settlement {string.Join(", ", settlementNos.Where(n => n != null))})."
+            : string.Empty;
         caseRegister.ClosingReason =
             $"Case auto-closed after invoice payment reconciliation. Invoice: {invoice.InvoiceNo}; Receipt: {receiptNo}; " +
-            $"Payment method: {request.PaymentMethod}; Amount: {request.AmountPaid:N2} {request.Currency}.";
+            $"Payment method: {request.PaymentMethod}; Amount: {request.AmountPaid:N2} {request.Currency}.{settledText}";
         caseRegister.ClosedAt = DateTime.UtcNow;
         caseRegister.ClosedById = userId == Guid.Empty ? null : userId;
         caseRegister.UpdatedAt = DateTime.UtcNow;

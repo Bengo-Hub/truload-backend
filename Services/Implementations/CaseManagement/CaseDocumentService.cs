@@ -91,6 +91,26 @@ public class CaseDocumentService : ICaseDocumentService
             });
         }
 
+        // 2b. Out-of-court settlements (confirmed or in progress; void ones stay off the list)
+        var settlements = await _context.CaseSettlements
+            .AsNoTracking()
+            .Where(s => s.CaseRegisterId == caseRegisterId && s.DeletedAt == null && s.Status != "void")
+            .ToListAsync(ct);
+        foreach (var settlement in settlements)
+        {
+            documents.Add(new CaseDocumentDto
+            {
+                Id = settlement.Id,
+                DocumentType = "OutOfCourtSettlement",
+                DisplayName = $"Out of Court Settlement ({(settlement.PartyRole == "owner" ? "Owner" : "Driver")})"
+                              + (settlement.DocumentNumber != null ? $" - {settlement.DocumentNumber}" : string.Empty),
+                ReferenceNo = settlement.DocumentNumber,
+                DownloadUrl = $"/api/v1/settlements/{settlement.Id}/pdf",
+                Status = settlement.Status,
+                CreatedAt = settlement.CreatedAt
+            });
+        }
+
         // 3. Invoices
         var invoices = await _context.Invoices
             .AsNoTracking()

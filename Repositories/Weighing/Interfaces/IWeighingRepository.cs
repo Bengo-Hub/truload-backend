@@ -28,7 +28,8 @@ public interface IWeighingRepository
         string? axleConfiguration = null,
         string? searchTicketNo = null,
         TimeSpan? fromTime = null,
-        TimeSpan? toTime = null);
+        TimeSpan? toTime = null,
+        TruLoad.Backend.Common.WeighingSearchExtras? extras = null);
 
     /// <summary>
     /// Lightweight search without navigation property includes.

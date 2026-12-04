@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TruLoad.Backend.Authorization.Attributes;
+using TruLoad.Backend.Common;
 using TruLoad.Backend.Data;
 using TruLoad.Backend.DTOs.User;
 using TruLoad.Backend.DTOs.Weighing;
@@ -245,43 +246,44 @@ public class StationsController : ControllerBase
             var stationMap = stations.ToDictionary(s => s.Id, s => s.Name);
             var stationIds = stationMap.Keys.ToHashSet();
 
-            var from = (dateFrom.HasValue ? DateTime.SpecifyKind(dateFrom.Value, DateTimeKind.Utc) : DateTime.UtcNow.AddDays(-30)).Date;
-            var toExclusive = (dateTo.HasValue ? DateTime.SpecifyKind(dateTo.Value, DateTimeKind.Utc) : DateTime.UtcNow).Date.AddDays(1);
+            // East Africa Time calendar days, the same as every other dashboard endpoint (this one
+            // used to relabel the dates as UTC, shifting each day by three hours).
+            var (from, toExclusive) = WeighingQueryHelpers.ResolveEatDayRange(dateFrom, dateTo);
 
-            var rows = await _context.WeighingTransactions
+            // Aggregated in SQL per station (was: every row loaded and grouped in memory).
+            // Finished weighings only, like the dashboard and reports.
+            var aggregates = await _context.WeighingTransactions
                 .AsNoTracking()
-                .Where(wt => wt.DeletedAt == null
+                .Where(wt => wt.DeletedAt == null && wt.CaptureStatus == "captured"
                     && wt.StationId.HasValue && stationIds.Contains(wt.StationId.Value)
                     && wt.WeighedAt >= from && wt.WeighedAt < toExclusive)
-                .Select(wt => new
+                .GroupBy(wt => wt.StationId!.Value)
+                .Select(g => new
                 {
-                    wt.StationId,
-                    wt.ControlStatus,
-                    wt.TotalFeeKes,
-                    wt.TotalFeeUsd,
-                    wt.ProcessingTimeSeconds
+                    StationId = g.Key,
+                    Total = g.Count(),
+                    Legal = g.Count(wt => wt.ControlStatus == "Compliant"),
+                    Overloaded = g.Count(wt => wt.ControlStatus == "Overloaded"),
+                    AxleOverload = g.Count(wt => wt.OverloadType == OverloadTypes.Axle || wt.OverloadType == OverloadTypes.Both
+                                                 || (wt.OverloadType == null && wt.ControlStatus == "Warning")),
+                    RevenueKes = g.Sum(wt => wt.TotalFeeKes),
+                    RevenueUsd = g.Sum(wt => wt.TotalFeeUsd),
+                    AvgProcessing = g.Average(wt => (double?)wt.ProcessingTimeSeconds)
                 })
                 .ToListAsync(ct);
 
-            var result = rows
-                .GroupBy(r => r.StationId!.Value)
-                .Select(g =>
+            var result = aggregates
+                .Select(a => new StationPerformanceDto
                 {
-                    var total = g.Count();
-                    var overloaded = g.Count(r => r.ControlStatus == "Overloaded" || r.ControlStatus == "OVERLOAD");
-                    var legal = g.Count(r => r.ControlStatus == "Compliant" || r.ControlStatus == "LEGAL");
-                    var processingTimes = g.Where(r => r.ProcessingTimeSeconds.HasValue).Select(r => r.ProcessingTimeSeconds!.Value).ToList();
-                    return new StationPerformanceDto
-                    {
-                        StationId = g.Key,
-                        StationName = stationMap.TryGetValue(g.Key, out var name) ? name : "Unknown",
-                        TotalWeighings = total,
-                        OverloadedCount = overloaded,
-                        ComplianceRate = total > 0 ? Math.Round((decimal)legal / total * 100, 1) : 0,
-                        RevenueKes = g.Sum(r => r.TotalFeeKes),
-                        RevenueUsd = g.Sum(r => r.TotalFeeUsd),
-                        AvgProcessingTime = processingTimes.Any() ? Math.Round((decimal)processingTimes.Average(), 0) : 0
-                    };
+                    StationId = a.StationId,
+                    StationName = stationMap.TryGetValue(a.StationId, out var name) ? name : "Unknown",
+                    TotalWeighings = a.Total,
+                    OverloadedCount = a.Overloaded,
+                    AxleOverloadCount = a.AxleOverload,
+                    ComplianceRate = a.Total > 0 ? Math.Round((decimal)a.Legal / a.Total * 100, 1) : 0,
+                    RevenueKes = a.RevenueKes,
+                    RevenueUsd = a.RevenueUsd,
+                    AvgProcessingTime = a.AvgProcessing.HasValue ? Math.Round((decimal)a.AvgProcessing.Value, 0) : 0
                 })
                 .OrderByDescending(s => s.RevenueKes + s.RevenueUsd)
                 .ToList();

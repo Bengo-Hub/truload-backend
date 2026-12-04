@@ -5156,6 +5156,244 @@ namespace TruLoad.Backend.Migrations
                     b.ToTable("portal_team_memberships", "weighing");
                 });
 
+            modelBuilder.Entity("TruLoad.Backend.Models.Prosecution.CaseSettlement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<bool>("AcknowledgedEducation")
+                        .HasColumnType("boolean")
+                        .HasColumnName("acknowledged_education");
+
+                    b.Property<bool>("AcknowledgedPayment")
+                        .HasColumnType("boolean")
+                        .HasColumnName("acknowledged_payment");
+
+                    b.Property<Guid?>("CasePartyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("case_party_id");
+
+                    b.Property<Guid>("CaseRegisterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("case_register_id");
+
+                    b.Property<DateTime?>("ConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("confirmed_at");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("DocumentNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("document_number");
+
+                    b.Property<string>("FormSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("form_snapshot");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("method");
+
+                    b.Property<string>("OfficerName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("officer_name");
+
+                    b.Property<string>("OfficerSignatureBlobPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("officer_signature_path");
+
+                    b.Property<Guid?>("OfficerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("officer_user_id");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid?>("PartyDriverId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("party_driver_id");
+
+                    b.Property<string>("PartyRole")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("party_role");
+
+                    b.Property<string>("PartySignatureBlobPath")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("party_signature_path");
+
+                    b.Property<DateTime?>("PartySignedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("party_signed_at");
+
+                    b.Property<Guid?>("PartyVehicleOwnerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("party_vehicle_owner_id");
+
+                    b.Property<Guid?>("ProsecutionCaseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("prosecution_case_id");
+
+                    b.Property<Guid?>("ScannedDocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("scanned_document_id");
+
+                    b.Property<Guid?>("StationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("station_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("void_reason");
+
+                    b.Property<DateTime?>("VoidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("voided_at");
+
+                    b.Property<Guid?>("VoidedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("voided_by_user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CaseRegisterId")
+                        .HasDatabaseName("ix_case_settlements_case");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("ProsecutionCaseId");
+
+                    b.HasIndex("StationId");
+
+                    b.HasIndex("CaseRegisterId", "PartyRole")
+                        .IsUnique()
+                        .HasDatabaseName("uq_case_settlements_live_per_party")
+                        .HasFilter("status <> 'void' AND deleted_at IS NULL");
+
+                    b.ToTable("case_settlements", null, t =>
+                        {
+                            t.HasCheckConstraint("chk_case_settlement_method", "method IN ('digital', 'scanned')");
+
+                            t.HasCheckConstraint("chk_case_settlement_role", "party_role IN ('driver', 'owner')");
+
+                            t.HasCheckConstraint("chk_case_settlement_status", "status IN ('draft', 'party_signed', 'confirmed', 'void')");
+                        });
+                });
+
+            modelBuilder.Entity("TruLoad.Backend.Models.Prosecution.PersonSignature", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<string>("BlobPath")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("blob_path");
+
+                    b.Property<Guid?>("CapturedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("captured_by_user_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("MimeType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("mime_type");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("OwnerType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("owner_type");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sha256");
+
+                    b.Property<Guid?>("StationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("station_id");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("StationId");
+
+                    b.HasIndex("OwnerType", "OwnerId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_person_signatures_owner");
+
+                    b.ToTable("person_signatures", null, t =>
+                        {
+                            t.HasCheckConstraint("chk_person_signature_owner_type", "owner_type IN ('driver', 'vehicle_owner', 'user')");
+                        });
+                });
+
             modelBuilder.Entity("TruLoad.Backend.Models.Prosecution.ProsecutionCase", b =>
                 {
                     b.Property<Guid>("Id")
@@ -7512,13 +7750,49 @@ namespace TruLoad.Backend.Migrations
                         .HasColumnType("numeric")
                         .HasColumnName("avg_overload");
 
+                    b.Property<long>("AxleOnlyOverloadCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("axle_only_overload_count");
+
+                    b.Property<long>("AxleOverloadCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("axle_overload_count");
+
+                    b.Property<long>("AxleOverloadKgCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("axle_overload_kg_count");
+
+                    b.Property<long?>("AxleOverloadKgSum")
+                        .HasColumnType("bigint")
+                        .HasColumnName("axle_overload_kg_sum");
+
+                    b.Property<long>("BothOverloadCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("both_overload_count");
+
                     b.Property<long>("CompliantCount")
                         .HasColumnType("bigint")
                         .HasColumnName("compliant_count");
 
+                    b.Property<long>("GrossOverloadCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("gross_overload_count");
+
+                    b.Property<long>("GrossOverloadKgCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("gross_overload_kg_count");
+
+                    b.Property<long?>("GrossOverloadKgSum")
+                        .HasColumnType("bigint")
+                        .HasColumnName("gross_overload_kg_sum");
+
                     b.Property<long>("LegalCount")
                         .HasColumnType("bigint")
                         .HasColumnName("legal_count");
+
+                    b.Property<int?>("MaxAxleOverload")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_axle_overload");
 
                     b.Property<decimal?>("MaxOverload")
                         .HasColumnType("numeric")
@@ -9210,6 +9484,11 @@ namespace TruLoad.Backend.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("full_name");
 
+                    b.Property<string>("Gender")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("gender");
+
                     b.Property<string>("IdNoOrPassport")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -9218,6 +9497,11 @@ namespace TruLoad.Backend.Migrations
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("Nationality")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("nationality");
 
                     b.Property<string>("NtacNo")
                         .HasMaxLength(50)
@@ -9507,6 +9791,18 @@ namespace TruLoad.Backend.Migrations
                     b.Property<int?>("AutoweighGvwKg")
                         .HasColumnType("integer");
 
+                    b.Property<int>("AxleGroupsOverloadedCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("axle_groups_overloaded_count");
+
+                    b.Property<int>("AxleOverloadKg")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("axle_overload_kg");
+
                     b.Property<string>("AxleToleranceDisplay")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -9667,6 +9963,11 @@ namespace TruLoad.Backend.Migrations
                     b.Property<int>("OverloadKg")
                         .HasColumnType("integer")
                         .HasColumnName("overload_kg");
+
+                    b.Property<string>("OverloadType")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("overload_type");
 
                     b.Property<int?>("ProcessingTimeSeconds")
                         .HasColumnType("integer");
@@ -9912,11 +10213,16 @@ namespace TruLoad.Backend.Migrations
 
                     b.HasIndex("DriverId");
 
-                    b.HasIndex("OrganizationId");
+                    b.HasIndex("OrganizationId")
+                        .HasDatabaseName("IX_weighing_transactions_organization_id");
 
                     b.HasIndex("OriginId");
 
                     b.HasIndex("OriginalWeighingId");
+
+                    b.HasIndex("OverloadType")
+                        .HasDatabaseName("IX_weighing_transactions_overload_type_pending")
+                        .HasFilter("overload_type IS NULL");
 
                     b.HasIndex("RoadId");
 
@@ -9947,6 +10253,10 @@ namespace TruLoad.Backend.Migrations
                     b.HasIndex("WeighingMode")
                         .HasDatabaseName("IX_weighing_transactions_weighing_mode");
 
+                    b.HasIndex("OrganizationId", "WeighedAt")
+                        .HasDatabaseName("IX_weighing_transactions_org_weighed_at")
+                        .HasFilter("\"DeletedAt\" IS NULL");
+
                     b.HasIndex("OriginalWeighingId", "OrganizationId");
 
                     b.HasIndex("StationId", "WeighedAt")
@@ -9957,6 +10267,10 @@ namespace TruLoad.Backend.Migrations
 
                     b.HasIndex("VehicleId", "WeighedAt")
                         .HasDatabaseName("IX_weighing_transactions_vehicle_date");
+
+                    b.HasIndex("OrganizationId", "OverloadType", "WeighedAt")
+                        .HasDatabaseName("IX_weighing_transactions_org_overload_type")
+                        .HasFilter("\"DeletedAt\" IS NULL AND overload_type IS NOT NULL AND overload_type <> 'none'");
 
                     b.HasIndex("StationId", "ControlStatus", "WeighedAt")
                         .HasDatabaseName("IX_weighing_transactions_station_status_date");
@@ -11518,6 +11832,55 @@ namespace TruLoad.Backend.Migrations
                         .IsRequired();
 
                     b.Navigation("Transporter");
+                });
+
+            modelBuilder.Entity("TruLoad.Backend.Models.Prosecution.CaseSettlement", b =>
+                {
+                    b.HasOne("TruLoad.Backend.Models.CaseManagement.CaseRegister", "CaseRegister")
+                        .WithMany()
+                        .HasForeignKey("CaseRegisterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TruLoad.Backend.Models.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TruLoad.Backend.Models.Prosecution.ProsecutionCase", "ProsecutionCase")
+                        .WithMany()
+                        .HasForeignKey("ProsecutionCaseId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TruLoad.Backend.Models.Station", "Station")
+                        .WithMany()
+                        .HasForeignKey("StationId");
+
+                    b.Navigation("CaseRegister");
+
+                    b.Navigation("Organization");
+
+                    b.Navigation("ProsecutionCase");
+
+                    b.Navigation("Station");
+                });
+
+            modelBuilder.Entity("TruLoad.Backend.Models.Prosecution.PersonSignature", b =>
+                {
+                    b.HasOne("TruLoad.Backend.Models.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TruLoad.Backend.Models.Station", "Station")
+                        .WithMany()
+                        .HasForeignKey("StationId");
+
+                    b.Navigation("Organization");
+
+                    b.Navigation("Station");
                 });
 
             modelBuilder.Entity("TruLoad.Backend.Models.Prosecution.ProsecutionCase", b =>

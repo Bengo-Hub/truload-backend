@@ -79,6 +79,9 @@ public static class PermissionSeeder
         ("prosecution.generate_certificate", "Generate Certificate", "Prosecution", "Generate prosecution certificates"),
         ("prosecution.export", "Export Prosecutions", "Prosecution", "Export prosecution data"),
         ("prosecution.audit", "Audit Prosecutions", "Prosecution", "View prosecution audit logs"),
+        ("prosecution.settlement.create", "Record Out-of-Court Settlement", "Prosecution", "Capture an out-of-court settlement and the defendant's signature"),
+        ("prosecution.settlement.confirm", "Confirm Out-of-Court Settlement", "Prosecution", "Confirm (sign) an out-of-court settlement as the enforcement officer, upload or void one"),
+        ("signature.manage", "Manage Saved Signatures", "Prosecution", "Replace or permanently delete a driver's or owner's saved signature"),
 
         // User Category (10 permissions)
         ("user.create", "Create User", "User", "Create new users"),

@@ -383,6 +383,18 @@ namespace TruLoad.Backend.Data.Configurations.Weighing
                 entity.Property(e => e.OverloadKg)
                     .HasColumnName("overload_kg");
 
+                entity.Property(e => e.OverloadType)
+                    .HasColumnName("overload_type")
+                    .HasMaxLength(10);
+
+                entity.Property(e => e.AxleOverloadKg)
+                    .HasColumnName("axle_overload_kg")
+                    .HasDefaultValue(0);
+
+                entity.Property(e => e.AxleGroupsOverloadedCount)
+                    .HasColumnName("axle_groups_overloaded_count")
+                    .HasDefaultValue(0);
+
                 entity.Property(e => e.ControlStatus)
                     .HasColumnName("control_status")
                     .HasMaxLength(50)
@@ -536,6 +548,26 @@ namespace TruLoad.Backend.Data.Configurations.Weighing
                     .HasFilter("consignment_no IS NOT NULL");
                 entity.HasIndex(e => new { e.TransporterId, e.WeighedAt })
                     .HasDatabaseName("IX_weighing_transactions_transporter_date");
+                // Declared explicitly so EF keeps the existing organisation index in the model.
+                // Without it EF treats it as covered by the composite below and drops it, and the
+                // live partitioned table does not carry an index by that name, so the drop fails.
+                entity.HasIndex(e => e.OrganizationId)
+                    .HasDatabaseName("IX_weighing_transactions_organization_id");
+                // Tenant-wide dashboards and reports filter by organisation and date first,
+                // then split gross and axle overloads on the stored overload type.
+                entity.HasIndex(e => new { e.OrganizationId, e.WeighedAt })
+                    .HasDatabaseName("IX_weighing_transactions_org_weighed_at")
+                    .HasFilter("\"DeletedAt\" IS NULL");
+                entity.HasIndex(e => new { e.OrganizationId, e.OverloadType, e.WeighedAt })
+                    .HasDatabaseName("IX_weighing_transactions_org_overload_type")
+                    .HasFilter("\"DeletedAt\" IS NULL AND overload_type IS NOT NULL AND overload_type <> 'none'");
+                // Rows still waiting for the overload type backfill; empty once it has run,
+                // so the hourly backfill check is a single cheap index probe.
+                // Keyed on overload_type (not weighed_at) so EF keeps it apart from the plain
+                // weighed_at index; EF allows one index per property set.
+                entity.HasIndex(e => e.OverloadType)
+                    .HasDatabaseName("IX_weighing_transactions_overload_type_pending")
+                    .HasFilter("overload_type IS NULL");
                 // Filtered index for the "flagged and unresolved" tare-anomaly review queue.
                 entity.HasIndex(e => e.TareAnomalyFlaggedAt)
                     .HasDatabaseName("IX_weighing_transactions_tare_anomaly_pending")

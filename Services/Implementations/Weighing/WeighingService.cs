@@ -25,6 +25,7 @@ using TruLoad.Backend.Services.Interfaces.Financial;
 using TruLoad.Backend.Services.Interfaces.Subscription;
 using TruLoad.Backend.Services.BackgroundJobs;
 using TruLoad.Backend.Middleware;
+using TruLoad.Backend.Common;
 
 namespace TruLoad.Backend.Services.Implementations.Weighing;
 
@@ -567,6 +568,9 @@ public class WeighingService : IWeighingService
             transaction.ActId = null;
             transaction.IsCompliant = true;
             transaction.ControlStatus = "NotEvaluated";
+            transaction.OverloadType = OverloadTypes.None;
+            transaction.AxleOverloadKg = 0;
+            transaction.AxleGroupsOverloadedCount = 0;
             transaction.ToleranceApplied = false;
             transaction.GvwToleranceKg = 0;
             transaction.GvwToleranceDisplay = null;
@@ -626,6 +630,7 @@ public class WeighingService : IWeighingService
             transaction.IsCompliant = complianceResult.IsCompliant;
             transaction.ControlStatus = complianceResult.OverallStatus;
             transaction.OverloadKg = (int)complianceResult.GvwOverloadKg;
+            OverloadClassification.Apply(transaction, complianceResult);
             transaction.TotalFeeUsd = complianceResult.TotalFeeUsd;
             transaction.TotalFeeKes = complianceResult.TotalFeeKes;
             transaction.ViolationReason = string.Join("; ", complianceResult.ViolationReasons);
@@ -643,11 +648,16 @@ public class WeighingService : IWeighingService
                 foreach (var axleDetail in groupResult.Axles)
                 {
                     var axle = transaction.WeighingAxles.FirstOrDefault(a => a.AxleNumber == axleDetail.AxleNumber);
-                    if (axle != null && string.IsNullOrEmpty(axle.AxleType))
+                    if (axle == null) continue;
+                    if (string.IsNullOrEmpty(axle.AxleType))
                     {
                         axle.AxleType = groupResult.AxleType;
                         axle.AxleGrouping = groupResult.GroupLabel;
                     }
+                    // Group totals as decided now, so reads and reports never recompute
+                    // group tolerance with settings that may have changed since.
+                    axle.GroupAggregateWeightKg = groupResult.GroupWeightKg;
+                    axle.GroupPermissibleWeightKg = groupResult.EffectiveLimitKg;
                 }
             }
         }
@@ -1258,7 +1268,8 @@ public class WeighingService : IWeighingService
         string? axleConfiguration = null,
         string? searchTicketNo = null,
         TimeSpan? fromTime = null,
-        TimeSpan? toTime = null)
+        TimeSpan? toTime = null,
+        TruLoad.Backend.Common.WeighingSearchExtras? extras = null)
     {
         return await _weighingRepository.SearchTransactionsAsync(
             stationId,
@@ -1277,7 +1288,8 @@ public class WeighingService : IWeighingService
             axleConfiguration,
             searchTicketNo,
             fromTime,
-            toTime);
+            toTime,
+            extras);
     }
 
     public async Task<(List<WeighingTransaction> Items, int TotalCount)> SearchTransactionsLightAsync(

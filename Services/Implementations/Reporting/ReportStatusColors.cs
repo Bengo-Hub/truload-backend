@@ -82,4 +82,21 @@ public static class ReportStatusColors
             _ => s
         };
     }
+
+    /// <summary>
+    /// The KURA template's three states decided on gross weight, as the Traffic Act does:
+    /// over the effective limit is "Overloaded and charged"; over the legal GVW but inside
+    /// tolerance is "Within Permissible Tolerance"; otherwise "Ok". An axle group overload with
+    /// the gross inside tolerance is therefore not shown as charged. Unfinished statuses
+    /// (Pending, TagHold, Configuration Error) pass through unchanged.
+    /// </summary>
+    public static string ToSampleTemplateStatus(string? controlStatus, int gvwMeasuredKg, int gvwPermissibleKg, int grossOverloadKg)
+    {
+        var s = (controlStatus ?? string.Empty).Trim();
+        if (s is not ("" or "Compliant" or "Warning" or "Overloaded"))
+            return s;
+        if (grossOverloadKg > 0) return "Overloaded and charged";
+        if (gvwPermissibleKg > 0 && gvwMeasuredKg > gvwPermissibleKg) return "Within Permissible Tolerance";
+        return "Ok";
+    }
 }

@@ -98,9 +98,9 @@ public class WeighingAxle : TenantAwareEntity
     public int? GroupAggregateWeightKg { get; set; }
 
     /// <summary>
-    /// Cached permissible weight for the axle group
-    /// Performance optimization for tolerance calculations
-    /// REGULATORY: Used to apply 5% tolerance per group (Traffic Act Cap 403)
+    /// Effective limit of the axle group at weighing time: the group's permissible weight plus
+    /// the group tolerance that applied then. Written by the compliance engine, so group
+    /// overload is GroupAggregateWeightKg minus this value, without recomputing tolerance.
     /// </summary>
     public int? GroupPermissibleWeightKg { get; set; }
 

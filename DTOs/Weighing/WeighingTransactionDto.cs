@@ -79,6 +79,11 @@ public class WeighingTransactionDto
 
     // Status & Compliance
     public string ControlStatus { get; set; } = string.Empty;
+    /// <summary>none, gross, axle or both; null on legacy rows not yet backfilled.</summary>
+    public string? OverloadType { get; set; }
+    /// <summary>Largest axle group overload after tolerance (kg).</summary>
+    public int AxleOverloadKg { get; set; }
+    public int AxleGroupsOverloadedCount { get; set; }
     public decimal TotalFeeUsd { get; set; }
     public decimal TotalFeeKes { get; set; }
     /// <summary>Charging currency for this transaction (KES or USD) from the applied Act</summary>
@@ -312,6 +317,10 @@ public class WeighingResultDto
     public int OverloadKg { get; set; }
     /// <summary>Overall compliance status: LEGAL, WARNING, or OVERLOAD</summary>
     public string? OverallStatus { get; set; }
+    /// <summary>none, gross, axle or both (see Common.OverloadTypes).</summary>
+    public string? OverloadType { get; set; }
+    public int AxleOverloadKg { get; set; }
+    public int AxleGroupsOverloadedCount { get; set; }
 
     public bool IsCompliant { get; set; }
     public string ControlStatus { get; set; } = string.Empty;
@@ -423,6 +432,9 @@ public class SearchWeighingRequest : PagedRequest
     public bool? IsSentToYard { get; set; }
     public int? MinOverloadKg { get; set; }
     public int? MaxOverloadKg { get; set; }
+
+    /// <summary>any, gross, gross_only, axle, axle_only or both (see Common.OverloadTypes).</summary>
+    public string? OverloadType { get; set; }
 
     // View Mode
     public string? ViewMode { get; set; } = "list"; // list, images, line

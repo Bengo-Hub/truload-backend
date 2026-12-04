@@ -145,10 +145,14 @@ public class WeighingRepository : IWeighingRepository
         string? axleConfiguration = null,
         string? searchTicketNo = null,
         TimeSpan? fromTime = null,
-        TimeSpan? toTime = null)
+        TimeSpan? toTime = null,
+        TruLoad.Backend.Common.WeighingSearchExtras? extras = null)
     {
         var query = _context.WeighingTransactions
             .AsNoTracking()
+            // One query per included collection: the list page joins 11 tables, and a single
+            // joined query multiplies rows by the axle count before paging.
+            .AsSplitQuery()
             .Include(t => t.WeighingAxles)
                 .ThenInclude(wa => wa.AxleConfiguration)
             .Include(t => t.Vehicle)
@@ -216,6 +220,9 @@ public class WeighingRepository : IWeighingRepository
 
         if (!string.IsNullOrWhiteSpace(searchTicketNo))
             query = query.Where(t => t.TicketNumber.Contains(searchTicketNo));
+
+        if (extras != null)
+            query = extras.Apply(query);
 
         // Get total count before pagination
         var totalCount = await query.CountAsync();

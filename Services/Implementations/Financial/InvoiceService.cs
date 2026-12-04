@@ -172,6 +172,13 @@ public class InvoiceService : IInvoiceService
                 $"Driver '{driver.FullNames} {driver.Surname}' is missing a National ID number. " +
                 "National ID is required for eCitizen invoice generation. Please update driver details first.");
 
+        // Organisations that settle at the station on a signed form (KURA) need a confirmed
+        // out-of-court settlement before the invoice (setting: settlement_required_before_invoice).
+        var settlementBlock = await TruLoad.Backend.Services.Implementations.Prosecution.SettlementService
+            .GetInvoiceBlockReasonAsync(_context, prosecutionCase, ct);
+        if (settlementBlock != null)
+            throw new InvalidOperationException(settlementBlock);
+
         // Idempotency: if a live pending invoice already exists for this case, return it
         // instead of failing. Generating an invoice is naturally idempotent — a double-click,
         // a retried request, or two concurrent officers must never produce a second pending

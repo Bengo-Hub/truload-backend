@@ -459,7 +459,7 @@ public class CommercialReportGenerator : BaseReportGenerator
         var rows = await query
             .Include(w => w.Station)
             .Include(w => w.Cargo)
-            .GroupBy(w => new { w.WeighedAt.Date, w.StationId, StationName = w.Station!.Name })
+            .GroupBy(w => new { Date = w.WeighedAt.AddHours(3).Date, w.StationId, StationName = w.Station!.Name }) // East Africa Time day
             .Select(g => new
             {
                 Date = g.Key.Date,
@@ -1088,7 +1088,7 @@ public class CommercialReportGenerator : BaseReportGenerator
 
         var stationData = await query
             .Include(w => w.Station)
-            .GroupBy(w => new { w.StationId, StationName = w.Station!.Name, w.WeighedAt.Date })
+            .GroupBy(w => new { w.StationId, StationName = w.Station!.Name, Date = w.WeighedAt.AddHours(3).Date }) // East Africa Time day
             .Select(g => new
             {
                 StationName = g.Key.StationName,

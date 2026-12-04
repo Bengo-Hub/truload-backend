@@ -105,4 +105,6 @@ public static class DocumentTypes
     public const string ReweighTicket = "reweigh_ticket";
     /// <summary>Transport permit document (2A, 3A, 3B, Overload, Special).</summary>
     public const string Permit = "permit";
+    /// <summary>Out-of-court settlement acknowledgement signed by a driver or owner.</summary>
+    public const string OutOfCourtSettlement = "out_of_court_settlement";
 }

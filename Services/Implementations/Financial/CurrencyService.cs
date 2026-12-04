@@ -21,7 +21,8 @@ public class CurrencyService : ICurrencyService
     private readonly IEncryptionService _encryptionService;
     private readonly ILogger<CurrencyService> _logger;
 
-    private const string CacheKeyPrefix = "ExchangeRate_";
+    // Database-scoped, see Common/DatabaseCacheScope.
+    private string CacheKeyPrefix => $"ExchangeRate_{TruLoad.Backend.Common.DatabaseCacheScope.Of(_context)}_";
     private static readonly TimeSpan CacheDuration = TimeSpan.FromHours(1);
 
     public CurrencyService(
