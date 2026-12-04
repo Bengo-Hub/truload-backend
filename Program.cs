@@ -739,9 +739,10 @@ async Task ApplyMigrationsAsync(string migCs, string dbLabel)
 // Seeds a database using the full TruLoad seeder.
 // Builds a scoped mini-DI container so RoleManager/UserManager are bound to the
 // correct DbContext — avoids any coupling with the main app's DI scope.
-// enforcementOnly: a dedicated enforcement tenant database (KURA on kuraweigh) gets no commercial
-// weighing demo data; only the shared database carries both use cases.
-async Task SeedDatabaseAsync(string migCs, string dbLabel, bool enforcementOnly = false)
+// dedicatedTenantCode: a dedicated tenant database (KURA on kuraweigh) is seeded with that tenant's
+// own organisation and the platform organisation only; other agencies, demo and commercial data live
+// in the shared database.
+async Task SeedDatabaseAsync(string migCs, string dbLabel, string? dedicatedTenantCode = null)
 {
     // Build a lightweight DI container with just what the seeder needs.
     var services = new ServiceCollection();
@@ -789,7 +790,7 @@ async Task SeedDatabaseAsync(string migCs, string dbLabel, bool enforcementOnly 
     var sw = System.Diagnostics.Stopwatch.StartNew();
 
     Log.Information("[{Db}] Starting seeding v{Version}...", dbLabel, SeedingVersion);
-    await TruLoad.Data.Seeders.DatabaseSeeder.SeedAsync(db, roleManager, userManager, seedLogger, enforcementOnly);
+    await TruLoad.Data.Seeders.DatabaseSeeder.SeedAsync(db, roleManager, userManager, seedLogger, dedicatedTenantCode);
     sw.Stop();
 
     db.DatabaseSeedingHistory.Add(new TruLoad.Backend.Models.Infrastructure.DatabaseSeedingHistory
@@ -870,7 +871,7 @@ try
             try
             {
                 await ApplyMigrationsAsync(tenantMigCs, tenantLabel);
-                await SeedDatabaseAsync(tenantMigCs, tenantLabel, enforcementOnly: true);
+                await SeedDatabaseAsync(tenantMigCs, tenantLabel, dedicatedTenantCode: slug);
                 await RefreshMaterializedViewsAsync(tenantMigCs, tenantLabel);
             }
             catch (Exception ex)

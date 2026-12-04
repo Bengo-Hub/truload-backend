@@ -25,7 +25,7 @@ public static class DatabaseSeeder
         RoleManager<ApplicationRole> roleManager,
         UserManager<ApplicationUser> userManager,
         ILogger logger,
-        bool enforcementOnly = false)
+        string? dedicatedTenantCode = null)
     {
         try
         {
@@ -38,7 +38,7 @@ public static class DatabaseSeeder
 
             // Seed user management data (organizations, departments, stations, work shifts)
             logger.LogInformation("Seeding user management data...");
-            var userManagementSeeder = new UserManagementSeeder(context, enforcementOnly);
+            var userManagementSeeder = new UserManagementSeeder(context, dedicatedTenantCode);
             await userManagementSeeder.SeedAsync();
 
             // Seed permissions and role-permission assignments
@@ -48,7 +48,7 @@ public static class DatabaseSeeder
 
             // Seed users (requires organizations and roles to exist first)
             logger.LogInformation("Seeding users...");
-            var userSeeder = new UserSeeder(userManager, roleManager, context, enforcementOnly);
+            var userSeeder = new UserSeeder(userManager, roleManager, context, enforcementOnly: dedicatedTenantCode != null);
             await userSeeder.SeedAsync();
 
             // Seed weighing operations data (axle configurations, axle weight references)

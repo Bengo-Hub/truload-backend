@@ -381,7 +381,7 @@ jobs:
           echo "✓ Deployment found, checking rollout status..."
 
           # Wait for deployment to be rolled out
-          if kubectl rollout status deployment/truload-backend -n ${NS} --timeout=300s; then
+          if kubectl rollout status deployment/truload-backend -n ${NS} --timeout=600s; then
             echo "✅ Deployment rollout successful"
             
             # Try ingress health endpoint

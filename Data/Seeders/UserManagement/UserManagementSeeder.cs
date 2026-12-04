@@ -11,17 +11,18 @@ namespace TruLoad.Backend.Data.Seeders.UserManagement;
 public class UserManagementSeeder
 {
     private readonly TruLoadDbContext _context;
-    private readonly bool _enforcementOnly;
+    private readonly string? _dedicatedTenantCode;
+    private bool _enforcementOnly => _dedicatedTenantCode != null;
 
-    /// <param name="enforcementOnly">
-    /// True for a dedicated enforcement tenant database (KURA on kuraweigh): commercial weighing
-    /// demo organisations and their stations are not seeded there. Only the shared database holds
-    /// both enforcement and commercial data.
+    /// <param name="dedicatedTenantCode">
+    /// Set for a dedicated tenant database (for example "KURA" on kuraweigh). Only that tenant's own
+    /// organisation and the platform organisation (CODEVERTEX) are seeded there; other agencies,
+    /// demo organisations and commercial weighing data belong to the shared database only.
     /// </param>
-    public UserManagementSeeder(TruLoadDbContext context, bool enforcementOnly = false)
+    public UserManagementSeeder(TruLoadDbContext context, string? dedicatedTenantCode = null)
     {
         _context = context;
-        _enforcementOnly = enforcementOnly;
+        _dedicatedTenantCode = string.IsNullOrWhiteSpace(dedicatedTenantCode) ? null : dedicatedTenantCode.Trim().ToUpperInvariant();
     }
 
     public async Task SeedAsync()
@@ -181,7 +182,9 @@ public class UserManagementSeeder
             }
         };
 
-        foreach (var org in organizations.Where(o => !_enforcementOnly || o.TenantType != "CommercialWeighing"))
+        foreach (var org in organizations.Where(o => _dedicatedTenantCode == null
+                                                     || o.Code == _dedicatedTenantCode
+                                                     || o.Code == "CODEVERTEX"))
         {
             var existing = await _context.Organizations
                 .IgnoreQueryFilters()
