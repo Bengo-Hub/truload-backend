@@ -24,7 +24,8 @@ public static class DatabaseSeeder
         TruLoadDbContext context, 
         RoleManager<ApplicationRole> roleManager,
         UserManager<ApplicationUser> userManager,
-        ILogger logger)
+        ILogger logger,
+        bool enforcementOnly = false)
     {
         try
         {
@@ -37,7 +38,7 @@ public static class DatabaseSeeder
 
             // Seed user management data (organizations, departments, stations, work shifts)
             logger.LogInformation("Seeding user management data...");
-            var userManagementSeeder = new UserManagementSeeder(context);
+            var userManagementSeeder = new UserManagementSeeder(context, enforcementOnly);
             await userManagementSeeder.SeedAsync();
 
             // Seed permissions and role-permission assignments
@@ -47,7 +48,7 @@ public static class DatabaseSeeder
 
             // Seed users (requires organizations and roles to exist first)
             logger.LogInformation("Seeding users...");
-            var userSeeder = new UserSeeder(userManager, roleManager, context);
+            var userSeeder = new UserSeeder(userManager, roleManager, context, enforcementOnly);
             await userSeeder.SeedAsync();
 
             // Seed weighing operations data (axle configurations, axle weight references)

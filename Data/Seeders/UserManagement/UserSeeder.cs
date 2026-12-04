@@ -21,14 +21,20 @@ public class UserSeeder
     // Password for seeded users (DEVELOPMENT ONLY)
     private const string DefaultPassword = "ChangeMe123!";
 
+    private readonly bool _enforcementOnly;
+
+    /// <param name="enforcementOnly">True for a dedicated enforcement tenant database: the
+    /// commercial demo middleware account is not seeded there.</param>
     public UserSeeder(
         UserManager<ApplicationUser> userManager, 
         RoleManager<ApplicationRole> roleManager,
-        TruLoadDbContext context)
+        TruLoadDbContext context,
+        bool enforcementOnly = false)
     {
         _userManager = userManager;
         _roleManager = roleManager;
         _context = context;
+        _enforcementOnly = enforcementOnly;
     }
 
     // Demo/dev accounts retired 2026-08-27 and hard-deleted directly from both the shared
@@ -58,7 +64,8 @@ public class UserSeeder
         await SeedPlatformOwnerAsync();
         await SeedSuperUserAsync();
         await SeedMiddlewareServiceUserAsync();
-        await SeedMiddlewareDemoServiceUserAsync();
+        if (!_enforcementOnly)
+            await SeedMiddlewareDemoServiceUserAsync();
     }
 
     /// <summary>

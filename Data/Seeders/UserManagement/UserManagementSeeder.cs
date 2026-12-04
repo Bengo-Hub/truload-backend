@@ -11,10 +11,17 @@ namespace TruLoad.Backend.Data.Seeders.UserManagement;
 public class UserManagementSeeder
 {
     private readonly TruLoadDbContext _context;
+    private readonly bool _enforcementOnly;
 
-    public UserManagementSeeder(TruLoadDbContext context)
+    /// <param name="enforcementOnly">
+    /// True for a dedicated enforcement tenant database (KURA on kuraweigh): commercial weighing
+    /// demo organisations and their stations are not seeded there. Only the shared database holds
+    /// both enforcement and commercial data.
+    /// </param>
+    public UserManagementSeeder(TruLoadDbContext context, bool enforcementOnly = false)
     {
         _context = context;
+        _enforcementOnly = enforcementOnly;
     }
 
     public async Task SeedAsync()
@@ -174,7 +181,7 @@ public class UserManagementSeeder
             }
         };
 
-        foreach (var org in organizations)
+        foreach (var org in organizations.Where(o => !_enforcementOnly || o.TenantType != "CommercialWeighing"))
         {
             var existing = await _context.Organizations
                 .IgnoreQueryFilters()
@@ -422,7 +429,9 @@ public class UserManagementSeeder
         }
 
         // CODEVERTEX-DEMO station: demo commercial weighbridge (fixed platform scale)
-        var truloadDemo = await _context.Organizations.IgnoreQueryFilters().FirstOrDefaultAsync(o => o.Code == "CODEVERTEX-DEMO");
+        var truloadDemo = _enforcementOnly
+            ? null
+            : await _context.Organizations.IgnoreQueryFilters().FirstOrDefaultAsync(o => o.Code == "CODEVERTEX-DEMO");
         if (truloadDemo != null)
         {
             stations.Add(new Station
