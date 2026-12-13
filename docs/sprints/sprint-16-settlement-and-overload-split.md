@@ -48,8 +48,18 @@ Started 4 Dec 2026. Source: KURA review meeting of 15 Jul 2026 (actions 2 and 3)
 
 Monthly availability: share of five minute slots in the month with a `service_heartbeats` row. Monthly decision time: median and 95th percentile of `decision_ms` for finished weighings.
 
+## Follow up, 13 Dec 2026
+
+| Item | Where |
+|---|---|
+| Settlement permissions seeded on live (seeding v35); officers sign in again to receive them. Before this only the paper upload was reachable. | `Program.cs` |
+| Driver who is also the owner: one settlement covers both offences; owner settlement refused when covered. Owner stays optional; one confirmed settlement from either releases the invoice. | `SettlementService`, `OutOfCourtSettlementDocument` |
+| Users working at several stations: `user_stations`, middleware access check (primary, assigned, or HQ/Superuser/System Admin), `GET stations/my-stations`, `my-station` follows `X-Station-ID`, user create/update `additionalStationIds` | `Middleware/TenantContext.cs`, `StationsController`, `UsersController` |
+| Frontend: working station switcher in the top bar, HQ pick-a-station card on the weighing screens, additional stations on the user form, settlement owner-absent and driver-is-owner UI | truload-frontend |
+| Dedicated databases seed only their own organisation and the platform organisation | `UserManagementSeeder` |
+
 ## Open
 
-- Owner signatures need the owner present at the station or a signed paper copy.
+- The old `select-station` sign-in still rebinds a user's primary station; the working station switcher is the way to change station during a shift. Retire the in-session use of `select-station` once users have moved to the switcher.
 - KURA (default Act TRAFFIC_ACT on kuraweigh) runs in gross reporting mode with the settlement required before invoices, both by default.
 - zod is on major version 3; its advisory is fixed only in version 4, which is a separate upgrade.
