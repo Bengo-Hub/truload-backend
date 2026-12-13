@@ -696,7 +696,10 @@ var app = builder.Build();
 // v33: WEIGHING_OPERATOR gained config.read, station.read, weighing.read and weighing.webhook
 // so operators can sign in to TruConnect with their own TruLoad account.
 // v34: added the weighing.auto_record_alert_minutes setting.
-const int SeedingVersion = 34;
+// v35: prosecution.settlement.create, prosecution.settlement.confirm and signature.manage were
+// added to the permission list on 4 Dec 2026 but never seeded on live (no version bump), so
+// officers could not sign settlements on screen. Users sign in again to receive the new claims.
+const int SeedingVersion = 35;
 const string SeedingName = "InitialSeed";
 
 // Builds a direct-to-PostgreSQL connection string for migrations.

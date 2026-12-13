@@ -142,6 +142,7 @@ public class SettlementService
 
         var (ownerFirst, ownerSurname) = SplitName(f.Owner?.FullName);
         var ownerSettlement = existing.FirstOrDefault(s => s.PartyRole == SettlementPartyRoles.Owner);
+        var coveredByDriver = driverSettlement != null && ReadSnapshot(driverSettlement).DriverIsOwner;
         parties.Add(new SettlementPrefillPartyDto
         {
             PartyRole = SettlementPartyRoles.Owner,
@@ -158,6 +159,7 @@ public class SettlementService
                 TransporterName = transporter
             },
             HasSavedSignature = f.Owner != null && await _signatures.FindAsync(SignatureOwnerTypes.VehicleOwner, f.Owner.Id, ct) != null,
+            CoveredByDriver = coveredByDriver,
             ExistingSettlementId = ownerSettlement?.Id,
             ExistingStatus = ownerSettlement?.Status
         });
@@ -214,6 +216,16 @@ public class SettlementService
         if (settlement != null && settlement.Status != SettlementStatuses.Draft)
             throw new InvalidOperationException("This party has already signed. Void the settlement first to start again.");
 
+        var driverIsOwner = request.PartyRole == SettlementPartyRoles.Driver && request.DriverIsOwner;
+        if (request.PartyRole == SettlementPartyRoles.Owner)
+        {
+            var driverSettlement = await _context.CaseSettlements.FirstOrDefaultAsync(s =>
+                s.CaseRegisterId == caseId && s.PartyRole == SettlementPartyRoles.Driver
+                && s.Status != SettlementStatuses.Void && s.DeletedAt == null, ct);
+            if (driverSettlement != null && ReadSnapshot(driverSettlement).DriverIsOwner)
+                throw new InvalidOperationException("The driver signed as the owner as well, so no separate owner settlement is needed.");
+        }
+
         Guid? driverId = null, ownerId = null;
         if (request.PartyRole == SettlementPartyRoles.Driver)
         {
@@ -230,6 +242,8 @@ public class SettlementService
         var snapshot = new SettlementSnapshot
         {
             PartyRole = request.PartyRole,
+            DriverIsOwner = driverIsOwner,
+            OwnerOffenceText = driverIsOwner ? settings.OffenceTextOwner : null,
             Form = form,
             CaseNo = f.Case.CaseNo,
             TicketNumber = f.Weighing?.TicketNumber ?? string.Empty,
@@ -532,6 +546,7 @@ public class SettlementService
             OfficerName = s.OfficerName,
             HasScannedCopy = s.ScannedDocumentId.HasValue,
             VoidReason = s.VoidReason,
+            DriverIsOwner = snapshot.DriverIsOwner,
             CreatedAt = s.CreatedAt
         };
     }

@@ -20,6 +20,8 @@ public class SettlementPrefillPartyDto
     public Guid? OwnerId { get; set; }
     public SettlementFormDto Form { get; set; } = new();
     public bool HasSavedSignature { get; set; }
+    /// <summary>Owner party only: the driver's settlement already covers the owner (driver is the owner).</summary>
+    public bool CoveredByDriver { get; set; }
     public Guid? ExistingSettlementId { get; set; }
     public string? ExistingStatus { get; set; }
 }
@@ -48,6 +50,8 @@ public class CreateSettlementRequest
 {
     public string PartyRole { get; set; } = "driver";
     public SettlementFormDto Form { get; set; } = new();
+    /// <summary>Driver only: the driver is also the vehicle owner, so one settlement covers both offences.</summary>
+    public bool DriverIsOwner { get; set; }
 }
 
 public class SignSettlementRequest
@@ -97,6 +101,7 @@ public class SettlementDto
     public string? OfficerName { get; set; }
     public bool HasScannedCopy { get; set; }
     public string? VoidReason { get; set; }
+    public bool DriverIsOwner { get; set; }
     public DateTime CreatedAt { get; set; }
 }
 
@@ -104,6 +109,10 @@ public class SettlementDto
 public class SettlementSnapshot
 {
     public string PartyRole { get; set; } = "driver";
+    /// <summary>The driver signed as the owner too; the document carries both offences.</summary>
+    public bool DriverIsOwner { get; set; }
+    /// <summary>Owner offence wording, used when <see cref="DriverIsOwner"/> is true.</summary>
+    public string? OwnerOffenceText { get; set; }
     public SettlementFormDto Form { get; set; } = new();
     public string CaseNo { get; set; } = string.Empty;
     public string TicketNumber { get; set; } = string.Empty;

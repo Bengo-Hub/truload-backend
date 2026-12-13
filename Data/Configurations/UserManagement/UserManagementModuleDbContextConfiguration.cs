@@ -746,6 +746,23 @@ public static class UserManagementModuleDbContextConfiguration
                 .HasDatabaseName("idx_audit_logs_created_at");
         });
 
+        // ===== UserStation: extra stations a user can work at =====
+        modelBuilder.Entity<UserStation>(entity =>
+        {
+            entity.ToTable("user_stations");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.StationId).HasColumnName("station_id").IsRequired();
+            entity.Property(e => e.OrganizationId).HasColumnName("organization_id");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.AssignedByUserId).HasColumnName("assigned_by_user_id");
+            entity.HasIndex(e => new { e.UserId, e.StationId }).IsUnique().HasDatabaseName("uq_user_stations_user_station");
+            entity.HasIndex(e => e.StationId).HasDatabaseName("ix_user_stations_station");
+            entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Station>().WithMany().HasForeignKey(e => e.StationId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         return modelBuilder;
     }
 }

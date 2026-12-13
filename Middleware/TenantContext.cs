@@ -115,7 +115,7 @@ public class TenantContextMiddleware
 
         // Enforce cross-station access: authenticated users can only access their own station
         // unless they have a privileged role (Superuser, System Admin)
-        if (!await IsStationAccessAllowed(context, tenantContext))
+        if (!await IsStationAccessAllowed(context, tenantContext, scopeFactory))
         {
             _logger.LogWarning(
                 "Cross-station access denied: User station claim does not match requested StationId={StationId}",
@@ -134,38 +134,63 @@ public class TenantContextMiddleware
     /// Returns true if: unauthenticated, no station in context, user has no station claim,
     /// stations match, or user has Superuser/System Admin role.
     /// </summary>
-    private Task<bool> IsStationAccessAllowed(HttpContext context, TenantContext tenantContext)
+    private async Task<bool> IsStationAccessAllowed(HttpContext context, TenantContext tenantContext, IServiceScopeFactory scopeFactory)
+    {
+        var allowed = IsStationAccessAllowedByClaims(context, tenantContext);
+        if (allowed != null) return allowed.Value;
+
+        // Not the user's primary station and not an HQ or privileged user: allowed when the
+        // station is one of the user's assigned stations (user_stations). The lookup uses a
+        // scope bound to the resolved tenant so it reads that tenant's database (kuraweigh for KURA).
+        var userIdValue = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? context.User.FindFirst("sub")?.Value;
+        if (!Guid.TryParse(userIdValue, out var userId))
+            return false;
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var scoped = scope.ServiceProvider.GetRequiredService<TenantContext>();
+        scoped.OrganizationCode = tenantContext.OrganizationCode;
+        scoped.IsTestMode = tenantContext.IsTestMode;
+        var db = scope.ServiceProvider.GetRequiredService<TruLoadDbContext>();
+        var stationId = tenantContext.StationId!.Value;
+        return await db.UserStations.AsNoTracking().AnyAsync(us => us.UserId == userId && us.StationId == stationId, context.RequestAborted);
+    }
+
+    /// <summary>
+    /// The claim based part of the station check: true when allowed, false never (the caller then
+    /// checks assigned stations), null when the assigned stations decide.
+    /// </summary>
+    private static bool? IsStationAccessAllowedByClaims(HttpContext context, TenantContext tenantContext)
     {
         // No enforcement needed if user isn't authenticated or no station was resolved
         if (!context.User.Identity?.IsAuthenticated ?? true)
-            return Task.FromResult(true);
+            return true;
 
         if (!tenantContext.StationId.HasValue)
-            return Task.FromResult(true);
+            return true;
 
         // Only enforce when station was explicitly requested via header (not from JWT fallback)
         if (!tenantContext.IsExplicitTenant)
-            return Task.FromResult(true);
+            return true;
 
         // Get user's station from JWT claim
         var userStationClaim = context.User.FindFirst("station_id");
         if (userStationClaim == null || !Guid.TryParse(userStationClaim.Value, out var userStationId))
-            return Task.FromResult(true); // No station claim → don't enforce
+            return true; // No station claim → don't enforce
 
         // Station matches → allowed
         if (userStationId == tenantContext.StationId.Value)
-            return Task.FromResult(true);
+            return true;
 
         // HQ users can access any station (drill-down)
         if (context.User.FindFirst("is_hq_user")?.Value == "true")
-            return Task.FromResult(true);
+            return true;
 
         // Privileged roles can access any station
         var roles = context.User.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
         if (roles.Contains("Superuser") || roles.Contains("System Admin"))
-            return Task.FromResult(true);
+            return true;
 
-        return Task.FromResult(false);
+        return null;
     }
 
     private bool ShouldSkipTenantResolution(HttpContext context)

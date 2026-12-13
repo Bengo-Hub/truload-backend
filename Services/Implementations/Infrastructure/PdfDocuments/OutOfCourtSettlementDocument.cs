@@ -91,11 +91,15 @@ public class OutOfCourtSettlementDocument : BaseDocument
         {
             col.Spacing(6);
 
-            col.Item().Text(_snapshot.PartyRole == SettlementPartyRoles.Driver
-                    ? "Out of court settlement for the driver:"
-                    : "Out of court settlement for the owner:")
+            col.Item().Text(_snapshot.DriverIsOwner
+                    ? "Out of court settlement for the driver, who is also the owner:"
+                    : _snapshot.PartyRole == SettlementPartyRoles.Driver
+                        ? "Out of court settlement for the driver:"
+                        : "Out of court settlement for the owner:")
                 .SemiBold();
             col.Item().Background(Colors.Grey.Lighten4).Padding(6).Text(_snapshot.OffenceText).FontSize(9).Italic();
+            if (_snapshot.DriverIsOwner && !string.IsNullOrWhiteSpace(_snapshot.OwnerOffenceText))
+                col.Item().Background(Colors.Grey.Lighten4).Padding(6).Text(_snapshot.OwnerOffenceText!).FontSize(9).Italic();
 
             col.Item().PaddingTop(4).Text("PARTY DETAILS").FontSize(9.5f).SemiBold();
             col.Item().PaddingLeft(8).Column(p =>
@@ -148,7 +152,8 @@ public class OutOfCourtSettlementDocument : BaseDocument
             col.Item().PaddingTop(8).Row(row =>
             {
                 row.RelativeItem().Element(c => ComposeSigned(c,
-                    _snapshot.PartyRole == SettlementPartyRoles.Driver ? "Signed (Driver)" : "Signed (Owner)",
+                    _snapshot.DriverIsOwner ? "Signed (Driver and owner)"
+                        : _snapshot.PartyRole == SettlementPartyRoles.Driver ? "Signed (Driver)" : "Signed (Owner)",
                     $"{form.FirstName} {form.Surname}".Trim(),
                     _partySignature,
                     _settlement.PartySignedAt));

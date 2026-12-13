@@ -42,12 +42,63 @@ public class StationsController : ControllerBase
     /// Get the station linked to the current authenticated user.
     /// Returns the user's assigned station based on their stationId from JWT claims.
     /// </summary>
+    /// <summary>
+    /// Stations the signed-in user can work at, for the station switcher. HQ users, Superuser and
+    /// System Admin get every active station of their organisation; others get their primary
+    /// station and their assigned stations (user_stations).
+    /// </summary>
+    [HttpGet("my-stations")]
+    [HasPermission("station.read")]
+    [ProducesResponseType(typeof(List<StationDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<List<StationDto>>> GetMyStations(CancellationToken cancellationToken)
+    {
+        Guid? primaryId = Guid.TryParse(User.FindFirst("station_id")?.Value, out var p) ? p : null;
+        var isHq = User.FindFirst("is_hq_user")?.Value == "true" || User.IsInRole("Superuser") || User.IsInRole("System Admin");
+        var userIdValue = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+
+        var query = _context.Stations.AsNoTracking().Where(s => s.IsActive && s.DeletedAt == null);
+        if (isHq)
+        {
+            if (_tenantContext.OrganizationId != Guid.Empty)
+                query = query.Where(s => s.OrganizationId == _tenantContext.OrganizationId);
+        }
+        else
+        {
+            var ids = new List<Guid>();
+            if (primaryId.HasValue) ids.Add(primaryId.Value);
+            if (Guid.TryParse(userIdValue, out var userId))
+                ids.AddRange(await _context.UserStations.AsNoTracking()
+                    .Where(us => us.UserId == userId).Select(us => us.StationId).ToListAsync(cancellationToken));
+            query = query.Where(s => ids.Contains(s.Id));
+        }
+
+        var stations = await query.OrderBy(s => s.Name).ToListAsync(cancellationToken);
+        var result = stations.Select(s =>
+        {
+            var dto = MapToDto(s);
+            dto.IsPrimary = primaryId == s.Id;
+            return dto;
+        }).OrderByDescending(d => d.IsPrimary).ToList();
+        return Ok(result);
+    }
+
     [HttpGet("my-station")]
     [HasPermission("station.read")]
     [ProducesResponseType(typeof(StationDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<StationDto>> GetMyStation(CancellationToken cancellationToken)
     {
+        // The station the user switched to (X-Station-ID). The tenant middleware has already
+        // checked the user may work there: primary, assigned, or any station for HQ users.
+        if (Request.Headers.TryGetValue(TenantContextMiddleware.StationIdHeader, out var header)
+            && Guid.TryParse(header.FirstOrDefault(), out var workingStationId))
+        {
+            var working = await _context.Stations.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == workingStationId && s.IsActive && s.DeletedAt == null, cancellationToken);
+            if (working != null)
+                return Ok(MapToDto(working));
+        }
+
         // Get user's station ID from claims (added during JWT generation)
         var stationIdClaim = User.FindFirst("station_id")?.Value;
 

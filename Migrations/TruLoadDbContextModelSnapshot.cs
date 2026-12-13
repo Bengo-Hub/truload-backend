@@ -3794,6 +3794,46 @@ namespace TruLoad.Backend.Migrations
                     b.ToTable("RefreshTokens");
                 });
 
+            modelBuilder.Entity("TruLoad.Backend.Models.Identity.UserStation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid?>("AssignedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assigned_by_user_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("OrganizationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("organization_id");
+
+                    b.Property<Guid>("StationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("station_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StationId")
+                        .HasDatabaseName("ix_user_stations_station");
+
+                    b.HasIndex("UserId", "StationId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_user_stations_user_station");
+
+                    b.ToTable("user_stations", (string)null);
+                });
+
             modelBuilder.Entity("TruLoad.Backend.Models.Infrastructure.DatabaseSeedingHistory", b =>
                 {
                     b.Property<Guid>("Id")
@@ -11675,6 +11715,21 @@ namespace TruLoad.Backend.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TruLoad.Backend.Models.Identity.UserStation", b =>
+                {
+                    b.HasOne("TruLoad.Backend.Models.Station", null)
+                        .WithMany()
+                        .HasForeignKey("StationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TruLoad.Backend.Models.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("TruLoad.Backend.Models.Infrastructure.Document", b =>

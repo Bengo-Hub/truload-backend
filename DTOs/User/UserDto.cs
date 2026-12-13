@@ -18,6 +18,9 @@ public class UserDto
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public List<string> Roles { get; set; } = new();
+    /// <summary>Extra stations the user can work at, besides <see cref="StationId"/>.</summary>
+    public List<Guid> AdditionalStationIds { get; set; } = new();
+    public List<string> AdditionalStationNames { get; set; } = new();
 }
 
 public class CreateUserRequest
@@ -30,6 +33,8 @@ public class CreateUserRequest
     public Guid? OrganizationId { get; set; }
     public Guid? DepartmentId { get; set; }
     public List<string>? RoleNames { get; set; }
+    /// <summary>Extra stations the user can work at.</summary>
+    public List<Guid>? AdditionalStationIds { get; set; }
 }
 
 public class UpdateUserRequest
@@ -39,6 +44,8 @@ public class UpdateUserRequest
     public Guid? StationId { get; set; }
     public Guid? OrganizationId { get; set; }
     public Guid? DepartmentId { get; set; }
+    /// <summary>Extra stations the user can work at. Null leaves them unchanged; an empty list clears them.</summary>
+    public List<Guid>? AdditionalStationIds { get; set; }
 }
 
 public class AssignRolesRequest

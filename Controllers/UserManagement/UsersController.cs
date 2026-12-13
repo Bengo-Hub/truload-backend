@@ -179,6 +179,16 @@ public class UsersController : ControllerBase
                     }
                 }
 
+                if (request.AdditionalStationIds != null)
+                {
+                    var stationError = await SetAdditionalStationsAsync(user, request.AdditionalStationIds);
+                    if (stationError != null)
+                    {
+                        await transaction.RollbackAsync();
+                        return BadRequest(new { message = stationError });
+                    }
+                }
+
                 await transaction.CommitAsync();
 
                 _logger.LogInformation("User created: {UserId}, Email: {Email}", user.Id, user.Email);
@@ -444,6 +454,13 @@ public class UsersController : ControllerBase
         if (!result.Succeeded)
         {
             return BadRequest(new { errors = result.Errors });
+        }
+
+        if (request.AdditionalStationIds != null)
+        {
+            var stationError = await SetAdditionalStationsAsync(user, request.AdditionalStationIds);
+            if (stationError != null)
+                return BadRequest(new { message = stationError });
         }
 
         _logger.LogInformation("User updated: {UserId}", user.Id);
@@ -714,10 +731,49 @@ public class UsersController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Replaces the user's extra stations. Only active stations of the user's own organisation are
+    /// accepted, and the primary station is not repeated. Returns an error message, or null.
+    /// </summary>
+    private async Task<string?> SetAdditionalStationsAsync(ApplicationUser user, List<Guid> stationIds)
+    {
+        var wanted = stationIds.Where(id => id != Guid.Empty && id != user.StationId).Distinct().ToList();
+        var valid = await _context.Stations.IgnoreQueryFilters()
+            .Where(s => wanted.Contains(s.Id) && s.OrganizationId == user.OrganizationId && s.IsActive && s.DeletedAt == null)
+            .Select(s => s.Id)
+            .ToListAsync();
+        if (valid.Count != wanted.Count)
+            return "Additional stations must be active stations of the user's organisation.";
+
+        var current = await _context.UserStations.Where(us => us.UserId == user.Id).ToListAsync();
+        _context.UserStations.RemoveRange(current.Where(us => !valid.Contains(us.StationId)));
+        var assignedBy = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var by) ? by : (Guid?)null;
+        foreach (var id in valid.Where(id => current.All(us => us.StationId != id)))
+        {
+            _context.UserStations.Add(new UserStation
+            {
+                UserId = user.Id,
+                StationId = id,
+                OrganizationId = user.OrganizationId,
+                AssignedByUserId = assignedBy
+            });
+        }
+        await _context.SaveChangesAsync();
+        return null;
+    }
+
     private async Task<UserDto> MapToDto(ApplicationUser user, IList<string> roles)
     {
+        var additional = await _context.UserStations.AsNoTracking()
+            .Where(us => us.UserId == user.Id)
+            .Join(_context.Stations.IgnoreQueryFilters(), us => us.StationId, s => s.Id, (us, s) => new { s.Id, s.Name })
+            .OrderBy(s => s.Name)
+            .ToListAsync();
+
         return new UserDto
         {
+            AdditionalStationIds = additional.Select(s => s.Id).ToList(),
+            AdditionalStationNames = additional.Select(s => s.Name).ToList(),
             Id = user.Id,
             Email = user.Email!,
             FullName = user.FullName,

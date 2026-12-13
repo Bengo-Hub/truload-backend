@@ -2,6 +2,8 @@ namespace TruLoad.Backend.DTOs.User;
 
 public class StationDto
 {
+    /// <summary>Set by my-stations: this is the user's primary station.</summary>
+    public bool IsPrimary { get; set; }
     public Guid Id { get; set; }
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
