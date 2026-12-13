@@ -158,6 +158,8 @@ public class ReportFilterParams
     /// resolved by the caller. Null means resolve from the database's default Act.
     /// </summary>
     public string? OverloadReportingMode { get; set; }
+    /// <summary>What a compliance rate measures: gvw, axle, combined or strict (Common.ComplianceBasis). Null means the mode's default.</summary>
+    public string? ComplianceBasis { get; set; }
     /// <summary>User ID filter (Guid string) - e.g. the Transaction Event Log report's "filtered by user" requirement.</summary>
     public string? UserId { get; set; }
     /// <summary>Ticket/transaction-reference substring filter - e.g. the Transaction Event Log report's "filtered by ... transaction reference" requirement.</summary>

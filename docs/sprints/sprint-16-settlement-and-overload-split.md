@@ -60,7 +60,20 @@ Monthly availability: share of five minute slots in the month with a `service_he
 | In-session `select-station` retired. A station picked at sign-in (local or SSO) becomes the working station (`workingStationId` in the login response) and no longer rebinds the primary station; only users with no primary station still get one bound. | `AuthController`, `lib/auth/api.ts` |
 | Station switcher redesigned: searchable dialog (bottom sheet on phones) grouped into reports, primary and other stations, with keyboard navigation, so long station lists stay usable | `WorkingStationSwitcher.tsx` |
 
+## Follow-up, 14 December 2026
+
+| Item | Where |
+|---|---|
+| Compliance rate basis: GVW (axle warnings count as compliant), axle, GVW and axle, or legal only. Default GVW for Traffic Act tenants (KURA) and GVW and axle for EAC tenants. The statistics response returns every basis; the tickets page has a switch, the dashboard names the basis, reports take a `complianceBasis` filter and print it beside the rate. Station performance and the four weighing reports use the same helper. | `Common/OverloadTypes.cs` (`ComplianceBasis`), `WeighingController`, `StationsController`, `WeighingReportGenerator`, `TicketsStatsBar` |
+| The responsible officer's saved signature prints on the weight ticket, prohibition order, load correction memo, charge sheet, invoice and receipt. Invoices follow the prosecution officer, or the weighing officer for commercial invoices. Officers without a signature are asked once after sign-in. | `QuestPdfService`, `BaseDocument.WithSigner`, `SignatureService.ResolveUserSignerAsync`, `SignatureRequestPrompt` |
+| Audit log retention: tenant setting (default 365 days, 0 keeps forever, 30 to 3650 accepted). A nightly job saves entries past retention as a gzip CSV in private storage, records the archive, deletes the entries in the same transaction, and emails tenant admins a link to the security settings, where archives are listed and downloaded. Bounded to 50,000 entries per organisation per run, retried twice, one run at a time. | `AuditLogRetentionJob`, `Common/AuditRetention.cs`, `AuditLogController`, `audit_log_exports`, `AuditRetentionCard` |
+
+Before this, audit entries were never removed: a purge method existed but nothing called it, and nothing was emailed.
+
 ## Open
+
+- Shared user signatures across ERP, Treasury, Inventory, Projects and TruLoad: auth-api owns the signature (private R2, shared cache and CDN), shared-ui-lib holds the pad, httpware the Go client. TruLoad then reads auth-api for SSO users and keeps its own store for KURA local accounts, drivers and owners.
+- A tenant on its own domain (KURA) needs `app_base_url` in its organisation metadata so archive emails link to its own site.
 
 - KURA (default Act TRAFFIC_ACT on kuraweigh) runs in gross reporting mode with the settlement required before invoices, both by default.
 - zod is on major version 3; its advisory is fixed only in version 4, which is a separate upgrade.

@@ -581,6 +581,7 @@ builder.Services.AddHttpClient<IGeocodingService, GeocodingService>((sp, c) =>
 });
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.GeocodeBackfillJob>();
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.OverloadTypeBackfillJob>();
+builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.AuditLogRetentionJob>();
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.HeartbeatJob>();
 
 // Yard services
@@ -1113,6 +1114,18 @@ Hangfire.RecurringJob.AddOrUpdate<TruLoad.Backend.Services.BackgroundJobs.Overlo
     "overload-type-backfill",
     j => j.ExecuteAsync(default),
     "15 * * * *",
+    new Hangfire.RecurringJobOptions
+    {
+        TimeZone = TimeZoneInfo.Utc,
+        QueueName = "default"
+    });
+
+// Archives audit log rows past each organisation's retention (default 365 days) to a gzip CSV in
+// private storage, emails tenant admins a link, then deletes the archived rows. Bounded per run.
+Hangfire.RecurringJob.AddOrUpdate<TruLoad.Backend.Services.BackgroundJobs.AuditLogRetentionJob>(
+    "audit-log-retention",
+    j => j.ExecuteAsync(default),
+    "40 3 * * *", // 03:40 UTC (06:40 EAT), after the 02:20 UTC database backup
     new Hangfire.RecurringJobOptions
     {
         TimeZone = TimeZoneInfo.Utc,

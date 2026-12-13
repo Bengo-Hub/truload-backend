@@ -24,6 +24,19 @@ public class WeighingReportGenerator : BaseReportGenerator
     private readonly TruLoadDbContext _context;
 
     /// <summary>
+    /// Compliant count on the report's compliance basis (Common.ComplianceBasis), so the reports and
+    /// the dashboard give the same rate. No basis given means the reporting mode's default.
+    /// </summary>
+    private static int CompliantOn(ReportFilterParams filters, int total, int legal, int grossOverload, int axleOverload, int axleOnlyOverload) =>
+        ComplianceBasis.Compliant(
+            ComplianceBasis.Resolve(filters.ComplianceBasis, filters.OverloadReportingMode ?? OverloadReportingMode.GrossOnly),
+            total, legal, grossOverload, axleOverload, axleOnlyOverload);
+
+    /// <summary>Plain label of the basis the report used, shown beside its compliance rate.</summary>
+    private static string BasisLabel(ReportFilterParams filters) =>
+        ComplianceBasis.Label(ComplianceBasis.Resolve(filters.ComplianceBasis, filters.OverloadReportingMode ?? OverloadReportingMode.GrossOnly));
+
+    /// <summary>
     /// Structured custom-report-builder column catalog for `axle-load-analysis` - Key MUST match
     /// the literal header text built in <see cref="GenerateAxleLoadAnalysisAsync"/> (column
     /// selection matches by header string, see <c>BaseReportGenerator.ApplyColumnSelection</c>).
@@ -455,7 +468,9 @@ public class WeighingReportGenerator : BaseReportGenerator
                 Date = g.Key.Date,
                 StationName = g.Key.StationName,
                 TotalVehicles = g.Count(),
-                Compliant = g.Count(x => x.IsCompliant),
+                Legal = g.Count(x => x.IsCompliant),
+                AxleOnly = g.Count(x => x.OverloadType == OverloadTypes.Axle
+                                        || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
                                          || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
                 AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
@@ -480,11 +495,11 @@ public class WeighingReportGenerator : BaseReportGenerator
             FormatDate(r.Date),
             r.StationName,
             r.TotalVehicles.ToString(),
-            r.Compliant.ToString(),
+            CompliantOn(filters, r.TotalVehicles, r.Legal, r.Overloaded, r.AxleOverloads, r.AxleOnly).ToString(),
             r.Overloaded.ToString(),
             r.AxleOverloads.ToString(),
             r.TotalVehicles > 0
-                ? $"{(decimal)r.Compliant / r.TotalVehicles * 100:F1}%"
+                ? $"{(decimal)CompliantOn(filters, r.TotalVehicles, r.Legal, r.Overloaded, r.AxleOverloads, r.AxleOnly) / r.TotalVehicles * 100:F1}%"
                 : "0.0%",
             FormatNumber(r.TotalOverloadKg),
             FormatNumber(r.AvgGvwKg),
@@ -528,7 +543,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             : null;
 
         var grandTotalVehicles = rows.Sum(r => r.TotalVehicles);
-        var grandCompliant = rows.Sum(r => r.Compliant);
+        var grandCompliant = rows.Sum(r => CompliantOn(filters, r.TotalVehicles, r.Legal, r.Overloaded, r.AxleOverloads, r.AxleOnly));
         var grandOverloaded = rows.Sum(r => r.Overloaded);
         var grandAxleOverloads = rows.Sum(r => r.AxleOverloads);
 
@@ -545,7 +560,7 @@ public class WeighingReportGenerator : BaseReportGenerator
                 ("Compliant", FormatNumber(grandCompliant)),
                 ("Overloaded (GVW)", FormatNumber(grandOverloaded)),
                 ("Axle Overloads", FormatNumber(grandAxleOverloads)),
-                ("Compliance Rate", grandTotalVehicles > 0
+                ($"Compliance Rate ({BasisLabel(filters)})", grandTotalVehicles > 0
                     ? $"{(decimal)grandCompliant / grandTotalVehicles * 100:F1}%"
                     : "N/A")
             ]
@@ -1032,7 +1047,9 @@ public class WeighingReportGenerator : BaseReportGenerator
             {
                 Date = g.Key,
                 Total = g.Count(),
-                Compliant = g.Count(x => x.IsCompliant),
+                Legal = g.Count(x => x.IsCompliant),
+                AxleOnly = g.Count(x => x.OverloadType == OverloadTypes.Axle
+                                        || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
                                          || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
                 AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
@@ -1056,11 +1073,11 @@ public class WeighingReportGenerator : BaseReportGenerator
         {
             FormatDate(d.Date),
             d.Total.ToString(),
-            d.Compliant.ToString(),
+            CompliantOn(filters, d.Total, d.Legal, d.Overloaded, d.AxleOverloads, d.AxleOnly).ToString(),
             d.Overloaded.ToString(),
             d.AxleOverloads.ToString(),
             d.SentToYard.ToString(),
-            d.Total > 0 ? $"{(decimal)d.Compliant / d.Total * 100:F1}%" : "0.0%",
+            d.Total > 0 ? $"{(decimal)CompliantOn(filters, d.Total, d.Legal, d.Overloaded, d.AxleOverloads, d.AxleOnly) / d.Total * 100:F1}%" : "0.0%",
             FormatNumber(d.AvgOverloadKg),
             FormatNumber(d.MaxOverloadKg)
         });
@@ -1098,7 +1115,7 @@ public class WeighingReportGenerator : BaseReportGenerator
         }
 
         var grandTotal = dailyData.Sum(d => d.Total);
-        var grandCompliant = dailyData.Sum(d => d.Compliant);
+        var grandCompliant = dailyData.Sum(d => CompliantOn(filters, d.Total, d.Legal, d.Overloaded, d.AxleOverloads, d.AxleOnly));
 
         var doc = new ComplianceTrendDocument
         {
@@ -1111,7 +1128,7 @@ public class WeighingReportGenerator : BaseReportGenerator
                 ("Period Total", FormatNumber(grandTotal)),
                 ("Compliant", FormatNumber(grandCompliant)),
                 ("Overloaded", FormatNumber(dailyData.Sum(d => d.Overloaded))),
-                ("Overall Compliance", grandTotal > 0
+                ($"Overall Compliance ({BasisLabel(filters)})", grandTotal > 0
                     ? $"{(decimal)grandCompliant / grandTotal * 100:F1}%"
                     : "N/A"),
                 ("Days Analysed", dailyData.Count.ToString())
@@ -1301,7 +1318,9 @@ public class WeighingReportGenerator : BaseReportGenerator
                 StationName = g.Key.StationName,
                 StationCode = g.Key.StationCode,
                 TotalVehicles = g.Count(),
-                Compliant = g.Count(x => x.IsCompliant),
+                Legal = g.Count(x => x.IsCompliant),
+                AxleOnly = g.Count(x => x.OverloadType == OverloadTypes.Axle
+                                        || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
                                          || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
                 AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
@@ -1332,11 +1351,11 @@ public class WeighingReportGenerator : BaseReportGenerator
             s.StationName,
             s.StationCode,
             s.TotalVehicles.ToString(),
-            s.Compliant.ToString(),
+            CompliantOn(filters, s.TotalVehicles, s.Legal, s.Overloaded, s.AxleOverloads, s.AxleOnly).ToString(),
             s.Overloaded.ToString(),
             s.AxleOverloads.ToString(),
             s.TotalVehicles > 0
-                ? $"{(decimal)s.Compliant / s.TotalVehicles * 100:F1}%"
+                ? $"{(decimal)CompliantOn(filters, s.TotalVehicles, s.Legal, s.Overloaded, s.AxleOverloads, s.AxleOnly) / s.TotalVehicles * 100:F1}%"
                 : "0.0%",
             s.SentToYard.ToString(),
             FormatNumber(s.TotalOverloadKg),
@@ -1379,7 +1398,7 @@ public class WeighingReportGenerator : BaseReportGenerator
         }
 
         var grandTotal = stationData.Sum(s => s.TotalVehicles);
-        var grandCompliant = stationData.Sum(s => s.Compliant);
+        var grandCompliant = stationData.Sum(s => CompliantOn(filters, s.TotalVehicles, s.Legal, s.Overloaded, s.AxleOverloads, s.AxleOnly));
 
         var doc = new StationPerformanceDocument
         {
@@ -1391,7 +1410,7 @@ public class WeighingReportGenerator : BaseReportGenerator
             [
                 ("Stations", stationData.Count.ToString()),
                 ("Total Vehicles", FormatNumber(grandTotal)),
-                ("Overall Compliance", grandTotal > 0
+                ($"Overall Compliance ({BasisLabel(filters)})", grandTotal > 0
                     ? $"{(decimal)grandCompliant / grandTotal * 100:F1}%"
                     : "N/A"),
                 ("Total Fees", $"{currency} {stationData.Sum(s => currency == "KES" ? s.TotalFeesKes : s.TotalFeesUsd):N2}")
@@ -1438,7 +1457,9 @@ public class WeighingReportGenerator : BaseReportGenerator
                 TransporterName = g.Key.TransporterName,
                 TransporterCode = g.Key.TransporterCode,
                 TotalWeighings = g.Count(),
-                Compliant = g.Count(x => x.IsCompliant),
+                Legal = g.Count(x => x.IsCompliant),
+                AxleOnly = g.Count(x => x.OverloadType == OverloadTypes.Axle
+                                        || (x.OverloadType == null && x.ControlStatus == "Warning")),
                 Overloaded = g.Count(x => x.OverloadType == OverloadTypes.Gross || x.OverloadType == OverloadTypes.Both
                                          || (x.OverloadType == null && x.ControlStatus == "Overloaded")),
                 AxleOverloads = g.Count(x => x.OverloadType == OverloadTypes.Axle || x.OverloadType == OverloadTypes.Both
@@ -1468,11 +1489,11 @@ public class WeighingReportGenerator : BaseReportGenerator
             t.TransporterCode,
             t.TotalWeighings.ToString(),
             t.UniqueVehicles.ToString(),
-            t.Compliant.ToString(),
+            CompliantOn(filters, t.TotalWeighings, t.Legal, t.Overloaded, t.AxleOverloads, t.AxleOnly).ToString(),
             t.Overloaded.ToString(),
             t.AxleOverloads.ToString(),
             t.TotalWeighings > 0
-                ? $"{(decimal)t.Compliant / t.TotalWeighings * 100:F1}%"
+                ? $"{(decimal)CompliantOn(filters, t.TotalWeighings, t.Legal, t.Overloaded, t.AxleOverloads, t.AxleOnly) / t.TotalWeighings * 100:F1}%"
                 : "0.0%",
             FormatNumber(t.TotalOverloadKg),
             FormatNumber(t.AvgOverloadKg),

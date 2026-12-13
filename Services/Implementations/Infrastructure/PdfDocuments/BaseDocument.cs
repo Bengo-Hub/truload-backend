@@ -411,14 +411,35 @@ public abstract class BaseDocument
     /// </summary>
     protected void ComposeSignatureBlock(IContainer container, string role, string? officerName = null)
     {
+        _signers.TryGetValue(role, out var signer);
+        var name = !string.IsNullOrEmpty(officerName) ? officerName : signer?.Name;
+
         container.Column(c =>
         {
             c.Spacing(3);
+            // The officer's saved signature sits on the line; without one the line stays blank for a wet signature.
+            if (signer?.Image is { Length: > 0 } image)
+                c.Item().Height(34).AlignLeft().Image(image).FitArea();
             c.Item().Text("_______________________________").FontSize(9);
             c.Item().Text(role.ToUpper()).SemiBold().FontSize(8);
-            if (!string.IsNullOrEmpty(officerName))
-                c.Item().Text(officerName).FontSize(8);
+            if (!string.IsNullOrEmpty(name))
+                c.Item().Text(name).FontSize(8);
             c.Item().Text("Name, Signature & Official Stamp").FontSize(7).Italic();
         });
     }
+
+    private readonly Dictionary<string, DocumentSigner> _signers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Sets who signs under a role (the label passed to <see cref="ComposeSignatureBlock"/>), with
+    /// their saved signature image when they have one. Set by QuestPdfService before rendering.
+    /// </summary>
+    public BaseDocument WithSigner(string role, DocumentSigner? signer)
+    {
+        if (signer != null) _signers[role] = signer;
+        return this;
+    }
 }
+
+/// <summary>An officer named on a document and their saved signature (PNG), if any.</summary>
+public sealed record DocumentSigner(string? Name, byte[]? Image);

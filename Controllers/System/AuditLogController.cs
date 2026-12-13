@@ -5,6 +5,7 @@ using TruLoad.Backend.DTOs;
 using TruLoad.Backend.DTOs.Audit;
 using TruLoad.Backend.DTOs.Shared;
 using TruLoad.Backend.Repositories.Audit.Interfaces;
+using Microsoft.EntityFrameworkCore;
 
 namespace TruLoad.Backend.Controllers.System;
 
@@ -251,4 +252,92 @@ public class AuditLogController : ControllerBase
 
         return Ok(dtos);
     }
+
+    // ===== Retention and archives (Services/BackgroundJobs/AuditLogRetentionJob) =====
+
+    public record AuditRetentionDto(int RetentionDays, int PlatformDefaultDays, int MinDays, int MaxDays);
+    public record UpdateAuditRetentionRequest(int RetentionDays);
+    public record AuditLogExportDto(Guid Id, DateTime FromUtc, DateTime ToUtc, int RowCount, long SizeBytes, int RetentionDays, DateTime CreatedAt);
+
+    /// <summary>The organisation's audit retention in days (0 keeps rows forever).</summary>
+    [HttpGet("retention")]
+    [HasPermission("system.audit_logs")]
+    public async Task<ActionResult<AuditRetentionDto>> GetRetention(
+        [FromServices] TruLoad.Backend.Data.TruLoadDbContext db,
+        [FromServices] TruLoad.Backend.Middleware.ITenantContext tenant,
+        CancellationToken ct)
+    {
+        var platform = await PlatformRetentionSettingAsync(db, ct);
+        var metadata = await db.Organizations.Where(o => o.Id == tenant.OrganizationId).Select(o => o.MetadataJson).FirstOrDefaultAsync(ct);
+        return Ok(new AuditRetentionDto(
+            Common.AuditRetention.Resolve(metadata, platform),
+            Common.AuditRetention.Resolve(null, platform),
+            Common.AuditRetention.MinDays,
+            Common.AuditRetention.MaxDays));
+    }
+
+    /// <summary>Sets the organisation's audit retention. 0 keeps rows forever.</summary>
+    [HttpPut("retention")]
+    [HasPermission("system.security_policy")]
+    public async Task<ActionResult<AuditRetentionDto>> UpdateRetention(
+        [FromBody] UpdateAuditRetentionRequest request,
+        [FromServices] TruLoad.Backend.Data.TruLoadDbContext db,
+        [FromServices] TruLoad.Backend.Middleware.ITenantContext tenant,
+        CancellationToken ct)
+    {
+        if (!Common.AuditRetention.IsValid(request.RetentionDays))
+            return BadRequest(new { message = $"Retention must be 0 (keep forever) or {Common.AuditRetention.MinDays} to {Common.AuditRetention.MaxDays} days." });
+
+        var org = await db.Organizations.FirstOrDefaultAsync(o => o.Id == tenant.OrganizationId, ct);
+        if (org == null) return NotFound(new { message = "Organisation not found" });
+
+        org.MetadataJson = Common.OrganizationMetadataHelper.MergeMetadata(
+            org.MetadataJson, new Dictionary<string, object> { [Common.AuditRetention.MetadataKey] = request.RetentionDays.ToString() });
+        await db.SaveChangesAsync(ct);
+        _logger.LogInformation("Audit retention for organisation {OrgId} set to {Days} days", org.Id, request.RetentionDays);
+
+        return await GetRetention(db, tenant, ct);
+    }
+
+    /// <summary>Audit log archives of the organisation, newest first.</summary>
+    [HttpGet("exports")]
+    [HasPermission("system.audit_logs")]
+    public async Task<ActionResult<List<AuditLogExportDto>>> GetExports(
+        [FromServices] TruLoad.Backend.Data.TruLoadDbContext db,
+        [FromServices] TruLoad.Backend.Middleware.ITenantContext tenant,
+        CancellationToken ct)
+    {
+        var exports = await db.AuditLogExports.AsNoTracking()
+            .Where(e => e.OrganizationId == tenant.OrganizationId)
+            .OrderByDescending(e => e.CreatedAt)
+            .Take(500)
+            .Select(e => new AuditLogExportDto(e.Id, e.FromUtc, e.ToUtc, e.RowCount, e.SizeBytes, e.RetentionDays, e.CreatedAt))
+            .ToListAsync(ct);
+        return Ok(exports);
+    }
+
+    /// <summary>Downloads one archive (gzip CSV) from private storage.</summary>
+    [HttpGet("exports/{id:guid}/download")]
+    [HasPermission("system.audit_logs")]
+    public async Task<IActionResult> DownloadExport(
+        Guid id,
+        [FromServices] TruLoad.Backend.Data.TruLoadDbContext db,
+        [FromServices] TruLoad.Backend.Middleware.ITenantContext tenant,
+        [FromServices] TruLoad.Backend.Services.Interfaces.Infrastructure.IBlobStorageService blobs,
+        CancellationToken ct)
+    {
+        var export = await db.AuditLogExports.AsNoTracking()
+            .FirstOrDefaultAsync(e => e.Id == id && e.OrganizationId == tenant.OrganizationId, ct);
+        if (export == null || !await blobs.ExistsAsync(export.BlobPath, ct))
+            return NotFound(new { message = "Archive not found" });
+
+        var stream = await blobs.GetFileStreamAsync(export.BlobPath, ct);
+        return File(stream, "application/gzip", $"audit-log-{export.FromUtc:yyyyMMdd}-{export.ToUtc:yyyyMMdd}.csv.gz");
+    }
+
+    private static Task<string?> PlatformRetentionSettingAsync(TruLoad.Backend.Data.TruLoadDbContext db, CancellationToken ct) =>
+        db.ApplicationSettings.AsNoTracking()
+            .Where(s => s.SettingKey == Common.AuditRetention.SettingKey)
+            .Select(s => (string?)s.SettingValue)
+            .FirstOrDefaultAsync(ct);
 }

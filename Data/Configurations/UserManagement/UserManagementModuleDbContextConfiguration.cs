@@ -746,6 +746,17 @@ public static class UserManagementModuleDbContextConfiguration
                 .HasDatabaseName("idx_audit_logs_created_at");
         });
 
+        // ===== AuditLogExport: archives of audit rows past retention =====
+        modelBuilder.Entity<AuditLogExport>(entity =>
+        {
+            entity.ToTable("audit_log_exports");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.BlobPath).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.Sha256).HasMaxLength(64).IsRequired();
+            entity.HasIndex(e => new { e.OrganizationId, e.CreatedAt })
+                .HasDatabaseName("idx_audit_log_exports_org_created");
+        });
+
         // ===== UserStation: extra stations a user can work at =====
         modelBuilder.Entity<UserStation>(entity =>
         {

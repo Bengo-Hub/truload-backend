@@ -875,6 +875,7 @@ public class WeighingController : ControllerBase
         [FromQuery] Guid? stationId,
         [FromQuery] string? weighingType,
         [FromQuery] string? controlStatus,
+        [FromQuery] string? complianceBasis,
         CancellationToken ct)
     {
         try
@@ -971,7 +972,12 @@ public class WeighingController : ControllerBase
             var legalCount = agg.Legal;
             var overloadedCount = agg.Overloaded;
             var warningCount = agg.Warning;
-            var complianceRate = totalWeighings > 0 ? Math.Round((decimal)legalCount / totalWeighings * 100, 1) : 0;
+            var reportingMode = await OverloadReportingMode.ResolveAsync(_context, _tenantContext.OrganizationId, ct);
+            var basis = ComplianceBasis.Resolve(complianceBasis, reportingMode);
+            int CompliantOn(string b) => ComplianceBasis.Compliant(b, agg.Total, agg.Legal, agg.GrossOverload, agg.AxleOverload, agg.AxleOnlyOverload);
+            var compliantCount = CompliantOn(basis);
+            var complianceRate = ComplianceBasis.Rate(compliantCount, totalWeighings);
+            var complianceRates = ComplianceBasis.Values.ToDictionary(b => b, b => ComplianceBasis.Rate(CompliantOn(b), totalWeighings));
             var totalFeesKes = agg.FeesKes;
             var totalFeesUsd = agg.FeesUsd;
             var totalNetWeightKg = agg.NetWeightKg;
@@ -1014,6 +1020,9 @@ public class WeighingController : ControllerBase
                 OverloadedCount = overloadedCount,
                 WarningCount = warningCount,
                 ComplianceRate = complianceRate,
+                ComplianceBasis = basis,
+                CompliantCount = compliantCount,
+                ComplianceRates = complianceRates,
                 TotalFeesKes = totalFeesKes,
                 TotalFeesUsd = totalFeesUsd,
                 AvgOverloadKg = avgOverloadKg,
@@ -1026,7 +1035,7 @@ public class WeighingController : ControllerBase
                 AxleOnlyOverloadCount = agg.AxleOnlyOverload,
                 BothOverloadCount = agg.BothOverload,
                 AvgAxleOverloadKg = agg.AvgAxleOverloadKg,
-                OverloadReportingMode = await OverloadReportingMode.ResolveAsync(_context, _tenantContext.OrganizationId, ct)
+                OverloadReportingMode = reportingMode
             });
         }
         catch (Exception ex)

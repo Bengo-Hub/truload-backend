@@ -123,6 +123,7 @@ public class TruLoadDbContext : IdentityDbContext<ApplicationUser, ApplicationRo
     public DbSet<Station> Stations { get; set; } = null!;
     public DbSet<TruLoad.Backend.Models.Identity.UserStation> UserStations { get; set; } = null!;
     public DbSet<AuditLog> AuditLogs { get; set; } = null!;
+    public DbSet<AuditLogExport> AuditLogExports { get; set; } = null!;
     public DbSet<Document> Documents { get; set; } = null!;
 
     // ===== Database Seeding History =====

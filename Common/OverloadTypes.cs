@@ -145,3 +145,60 @@ public static class OverloadReportingMode
             : GrossOnly;
     }
 }
+
+/// <summary>
+/// What a compliance rate measures. One place computes every rate so the dashboard, station
+/// performance and reports always agree.
+/// <list type="bullet">
+/// <item><see cref="Gvw"/>: weighings whose gross weight is within the limit (axle warnings count as compliant).</item>
+/// <item><see cref="Axle"/>: weighings with no axle group overloaded beyond the allowance.</item>
+/// <item><see cref="Combined"/>: weighings with neither a gross nor an axle overload.</item>
+/// <item><see cref="Strict"/>: only weighings marked Legal; every warning counts against the rate.</item>
+/// </list>
+/// The default follows the overload reporting mode: gross mode (Traffic Act) uses GVW, split mode (EAC) uses combined.
+/// </summary>
+public static class ComplianceBasis
+{
+    public const string Gvw = "gvw";
+    public const string Axle = "axle";
+    public const string Combined = "combined";
+    public const string Strict = "strict";
+
+    public static readonly string[] Values = [Gvw, Axle, Combined, Strict];
+
+    public static string DefaultFor(string reportingMode) =>
+        reportingMode == OverloadReportingMode.Split ? Combined : Gvw;
+
+    /// <summary>The requested basis when valid, else the default for the reporting mode.</summary>
+    public static string Resolve(string? requested, string reportingMode)
+    {
+        var value = requested?.Trim().ToLowerInvariant();
+        return value != null && Values.Contains(value) ? value : DefaultFor(reportingMode);
+    }
+
+    /// <summary>
+    /// Compliant count for a basis. <paramref name="grossOverload"/> and <paramref name="axleOverload"/>
+    /// both include weighings overloaded on both; <paramref name="axleOnlyOverload"/> excludes them.
+    /// </summary>
+    public static int Compliant(string basis, int total, int legal, int grossOverload, int axleOverload, int axleOnlyOverload) => basis switch
+    {
+        Gvw => total - grossOverload,
+        Axle => total - axleOverload,
+        Combined => total - grossOverload - axleOnlyOverload,
+        _ => legal,
+    };
+
+    public static decimal Rate(int compliant, int total) =>
+        total > 0 ? Math.Round((decimal)Math.Max(compliant, 0) / total * 100, 1) : 0;
+
+    public static decimal Rate(string basis, int total, int legal, int grossOverload, int axleOverload, int axleOnlyOverload) =>
+        Rate(Compliant(basis, total, legal, grossOverload, axleOverload, axleOnlyOverload), total);
+
+    public static string Label(string basis) => basis switch
+    {
+        Gvw => "GVW compliance",
+        Axle => "Axle compliance",
+        Combined => "GVW and axle compliance",
+        _ => "Strict compliance (legal only)",
+    };
+}

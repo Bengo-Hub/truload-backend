@@ -355,6 +355,7 @@ public class ReportController : ControllerBase
         [FromQuery] string? weighingType = null,
         [FromQuery] string? controlStatus = null,
         [FromQuery] string? overloadType = null,
+        [FromQuery] string? complianceBasis = null,
         [FromQuery] string? userId = null,
         [FromQuery] string? ticketNumber = null,
         [FromQuery] string? columns = null,
@@ -442,6 +443,7 @@ public class ReportController : ControllerBase
                 OverloadReportingMode = await TruLoad.Backend.Common.OverloadReportingMode.ResolveAsync(
                     _dbContext, _tenantContext.OrganizationId, ct)
             };
+            filters.ComplianceBasis = TruLoad.Backend.Common.ComplianceBasis.Resolve(complianceBasis, filters.OverloadReportingMode);
 
             var result = await _reportService.GenerateAsync(module, reportType, filters, format, ct);
 

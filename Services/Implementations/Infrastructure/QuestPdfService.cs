@@ -17,11 +17,14 @@ public class QuestPdfService : IPdfService
 {
     private readonly TruLoadDbContext _context;
     private readonly Repositories.Weighing.Interfaces.IToleranceRepository _toleranceRepository;
+    private readonly Prosecution.SignatureService _signatures;
 
-    public QuestPdfService(TruLoadDbContext context, Repositories.Weighing.Interfaces.IToleranceRepository toleranceRepository)
+    public QuestPdfService(TruLoadDbContext context, Repositories.Weighing.Interfaces.IToleranceRepository toleranceRepository,
+        Prosecution.SignatureService signatures)
     {
         _context = context;
         _toleranceRepository = toleranceRepository;
+        _signatures = signatures;
         // License is registered in Program.cs
     }
 
@@ -84,6 +87,8 @@ public class QuestPdfService : IPdfService
         string gvwToleranceDisplay = transaction.GvwToleranceDisplay ?? "0%";
         string axleToleranceDisplay = transaction.AxleToleranceDisplay ?? "0%";
 
+        var weighingOfficer = await _signatures.ResolveUserSignerAsync(transaction.WeighedByUserId);
+
         return await Task.Run(() =>
         {
             var document = new WeightTicketDocument(
@@ -91,6 +96,7 @@ public class QuestPdfService : IPdfService
                 operationalToleranceKg, primaryColor, secondaryColor,
                 gvwToleranceKg, gvwToleranceDisplay, axleToleranceDisplay,
                 organizationAddress, organizationContact);
+            document.WithSigner("Weighing Officer", weighingOfficer);
             return document.Generate();
         });
     }
@@ -134,9 +140,11 @@ public class QuestPdfService : IPdfService
     public async Task<byte[]> GenerateProhibitionOrderAsync(ProhibitionOrder order)
     {
         // ProhibitionOrder is a legal document - keeps Kenya Police + Court of Arms logos
+        var issuer = await _signatures.ResolveUserSignerAsync(order.IssuedById);
         return await Task.Run(() =>
         {
             var document = new ProhibitionOrderDocument(order);
+            document.WithSigner("Authorized Officer", issuer);
             return document.Generate();
         });
     }
@@ -170,6 +178,8 @@ public class QuestPdfService : IPdfService
                 reweighing,
                 caseRegister ?? caseRegisterId.ToString(),
                 orgLogoFile);
+            // The officer who carried out the reweigh signs as supervising officer.
+            document.WithSigner("Supervising Officer", await _signatures.ResolveUserSignerAsync(reweighing.WeighedByUserId));
             return document.Generate();
         });
     }
@@ -285,6 +295,7 @@ public class QuestPdfService : IPdfService
             ?? throw new InvalidOperationException($"Prosecution case {prosecutionCaseId} not found");
 
         var document = new ChargeSheetDocument(prosecutionCase, prosecutionCase.CaseRegister);
+        document.WithSigner("Prosecution Officer", await _signatures.ResolveUserSignerAsync(prosecutionCase.ProsecutionOfficerId, ct));
         return document.Generate();
     }
 
@@ -477,6 +488,7 @@ public class QuestPdfService : IPdfService
         // Commercial/treasury invoices should not show the eCitizen secondary logo
         var showSecondaryLogo = invoice.InvoiceType != "commercial_weighing_fee";
         var document = new InvoiceDocument(invoice, organizationName, organizationAddress, organizationContact, orgLogoFile: orgLogoFile, showSecondaryLogo: showSecondaryLogo, paymentConfig: paymentConfig);
+        document.WithSigner("Issuing Officer", await _signatures.ResolveUserSignerAsync(await ResolveInvoiceIssuerAsync(invoice, ct), ct));
         return document.Generate();
     }
 
@@ -550,7 +562,30 @@ public class QuestPdfService : IPdfService
         // Commercial/treasury receipts should not show the eCitizen secondary logo
         var showSecondaryLogo = receipt.Invoice?.InvoiceType != "commercial_weighing_fee";
         var document = new ReceiptDocument(receipt, receiptOrgName, receiptOrgAddress, receiptOrgContact, orgLogoFile: orgLogoFile, showSecondaryLogo: showSecondaryLogo);
+        document.WithSigner("Cashier/Receiving Officer", await _signatures.ResolveUserSignerAsync(receipt.ReceivedById, ct));
         return document.Generate();
+    }
+
+    /// <summary>
+    /// The officer who signs an invoice. Invoices carry no issuer of their own: an enforcement
+    /// invoice is issued under its prosecution case, so the prosecution officer signs; a commercial
+    /// invoice follows its weighing, so the weighing officer signs. The officer is fixed by the
+    /// record, so the same signature prints whoever downloads the invoice.
+    /// </summary>
+    private async Task<Guid?> ResolveInvoiceIssuerAsync(Invoice invoice, CancellationToken ct)
+    {
+        if (invoice.ProsecutionCaseId is { } caseId)
+        {
+            var officer = await _context.ProsecutionCases.AsNoTracking()
+                .Where(p => p.Id == caseId).Select(p => (Guid?)p.ProsecutionOfficerId).FirstOrDefaultAsync(ct);
+            if (officer is { } o && o != Guid.Empty) return o;
+        }
+        if (invoice.WeighingId is { } weighingId)
+        {
+            return await _context.WeighingTransactions.AsNoTracking()
+                .Where(w => w.Id == weighingId).Select(w => (Guid?)w.WeighedByUserId).FirstOrDefaultAsync(ct);
+        }
+        return null;
     }
 
     /// <summary>

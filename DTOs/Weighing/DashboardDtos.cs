@@ -9,7 +9,14 @@ public class WeighingStatisticsDto
     public int LegalCount { get; set; }
     public int OverloadedCount { get; set; }
     public int WarningCount { get; set; }
+    /// <summary>Rate for <see cref="ComplianceBasis"/> (Common/ComplianceBasis).</summary>
     public decimal ComplianceRate { get; set; }
+    /// <summary>What <see cref="ComplianceRate"/> measures: gvw, axle, combined or strict.</summary>
+    public string ComplianceBasis { get; set; } = Common.ComplianceBasis.Gvw;
+    /// <summary>Compliant count on that basis (the numerator of the rate).</summary>
+    public int CompliantCount { get; set; }
+    /// <summary>Every basis side by side, so the client can switch without another request.</summary>
+    public Dictionary<string, decimal> ComplianceRates { get; set; } = new();
     public decimal TotalFeesKes { get; set; }
     public decimal TotalFeesUsd { get; set; }
     public decimal AvgOverloadKg { get; set; }
@@ -123,6 +130,8 @@ public class StationPerformanceDto
     /// <summary>Axle group overloads (axle only or with gross).</summary>
     public int AxleOverloadCount { get; set; }
     public decimal ComplianceRate { get; set; }
+    /// <summary>What the rate measures (Common/ComplianceBasis).</summary>
+    public string ComplianceBasis { get; set; } = Common.ComplianceBasis.Gvw;
     public decimal RevenueKes { get; set; }
     public decimal RevenueUsd { get; set; }
     public decimal AvgProcessingTime { get; set; }

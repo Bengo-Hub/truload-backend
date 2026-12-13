@@ -288,11 +288,13 @@ public class StationsController : ControllerBase
     public async Task<IActionResult> GetStationPerformance(
         [FromQuery] DateTime? dateFrom,
         [FromQuery] DateTime? dateTo,
+        [FromQuery] string? complianceBasis,
         CancellationToken ct)
     {
         try
         {
             var orgId = _tenantContext.OrganizationId;
+            var basis = ComplianceBasis.Resolve(complianceBasis, await OverloadReportingMode.ResolveAsync(_context, orgId, ct));
             var stations = await _stationRepository.GetByOrganizationIdAsync(orgId, ct);
             var stationMap = stations.ToDictionary(s => s.Id, s => s.Name);
             var stationIds = stationMap.Keys.ToHashSet();
@@ -314,9 +316,12 @@ public class StationsController : ControllerBase
                     StationId = g.Key,
                     Total = g.Count(),
                     Legal = g.Count(wt => wt.ControlStatus == "Compliant"),
-                    Overloaded = g.Count(wt => wt.ControlStatus == "Overloaded"),
+                    Overloaded = g.Count(wt => wt.OverloadType == OverloadTypes.Gross || wt.OverloadType == OverloadTypes.Both
+                                               || (wt.OverloadType == null && wt.ControlStatus == "Overloaded")),
                     AxleOverload = g.Count(wt => wt.OverloadType == OverloadTypes.Axle || wt.OverloadType == OverloadTypes.Both
                                                  || (wt.OverloadType == null && wt.ControlStatus == "Warning")),
+                    AxleOnly = g.Count(wt => wt.OverloadType == OverloadTypes.Axle
+                                             || (wt.OverloadType == null && wt.ControlStatus == "Warning")),
                     RevenueKes = g.Sum(wt => wt.TotalFeeKes),
                     RevenueUsd = g.Sum(wt => wt.TotalFeeUsd),
                     AvgProcessing = g.Average(wt => (double?)wt.ProcessingTimeSeconds)
@@ -331,7 +336,8 @@ public class StationsController : ControllerBase
                     TotalWeighings = a.Total,
                     OverloadedCount = a.Overloaded,
                     AxleOverloadCount = a.AxleOverload,
-                    ComplianceRate = a.Total > 0 ? Math.Round((decimal)a.Legal / a.Total * 100, 1) : 0,
+                    ComplianceRate = ComplianceBasis.Rate(basis, a.Total, a.Legal, a.Overloaded, a.AxleOverload, a.AxleOnly),
+                    ComplianceBasis = basis,
                     RevenueKes = a.RevenueKes,
                     RevenueUsd = a.RevenueUsd,
                     AvgProcessingTime = a.AvgProcessing.HasValue ? Math.Round((decimal)a.AvgProcessing.Value, 0) : 0

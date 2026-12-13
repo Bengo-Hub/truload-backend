@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.EntityFrameworkCore;
 using TruLoad.Backend.Data;
 using TruLoad.Backend.Models.Prosecution;
@@ -21,12 +22,53 @@ public class SignatureService
     private readonly TruLoadDbContext _context;
     private readonly IBlobStorageService _blobs;
     private readonly ILogger<SignatureService> _logger;
+    private readonly Microsoft.Extensions.Caching.Memory.IMemoryCache _cache;
 
-    public SignatureService(TruLoadDbContext context, IBlobStorageService blobs, ILogger<SignatureService> logger)
+    public SignatureService(TruLoadDbContext context, IBlobStorageService blobs, ILogger<SignatureService> logger,
+        Microsoft.Extensions.Caching.Memory.IMemoryCache cache)
     {
         _context = context;
         _blobs = blobs;
         _logger = logger;
+        _cache = cache;
+    }
+
+    /// <summary>
+    /// The officer to print under a document's signature line: their name and saved signature.
+    /// The signature row is read on every call, so a replaced or deleted signature shows at once.
+    /// The image bytes are cached by blob path; a replacement is stored under a new path, so the
+    /// cache never serves an old image.
+    /// </summary>
+    public async Task<TruLoad.Backend.Services.Implementations.Infrastructure.PdfDocuments.DocumentSigner?> ResolveUserSignerAsync(Guid? userId, CancellationToken ct = default)
+    {
+        if (userId is not { } id || id == Guid.Empty) return null;
+
+        var name = await _context.Users.AsNoTracking().Where(u => u.Id == id).Select(u => u.FullName).FirstOrDefaultAsync(ct);
+        var path = await _context.PersonSignatures.AsNoTracking()
+            .Where(s => s.OwnerType == SignatureOwnerTypes.User && s.OwnerId == id)
+            .Select(s => s.BlobPath)
+            .FirstOrDefaultAsync(ct);
+
+        byte[]? image = null;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try
+            {
+                image = await _cache.GetOrCreateAsync($"signature-image:{path}", async entry =>
+                {
+                    entry.SlidingExpiration = TimeSpan.FromHours(6);
+                    entry.Size = 1;
+                    return await ReadBlobAsync(path, ct);
+                });
+            }
+            catch (Exception ex)
+            {
+                // A missing image never blocks a document; the line is left for a wet signature.
+                _logger.LogWarning(ex, "Signature image for user {UserId} could not be read", id);
+            }
+        }
+
+        return name == null && image == null ? null : new TruLoad.Backend.Services.Implementations.Infrastructure.PdfDocuments.DocumentSigner(name, image);
     }
 
     public Task<PersonSignature?> FindAsync(string ownerType, Guid ownerId, CancellationToken ct = default) =>
