@@ -57,9 +57,10 @@ Monthly availability: share of five minute slots in the month with a `service_he
 | Users working at several stations: `user_stations`, middleware access check (primary, assigned, or HQ/Superuser/System Admin), `GET stations/my-stations`, `my-station` follows `X-Station-ID`, user create/update `additionalStationIds` | `Middleware/TenantContext.cs`, `StationsController`, `UsersController` |
 | Frontend: working station switcher in the top bar, HQ pick-a-station card on the weighing screens, additional stations on the user form, settlement owner-absent and driver-is-owner UI | truload-frontend |
 | Dedicated databases seed only their own organisation and the platform organisation | `UserManagementSeeder` |
+| In-session `select-station` retired. A station picked at sign-in (local or SSO) becomes the working station (`workingStationId` in the login response) and no longer rebinds the primary station; only users with no primary station still get one bound. | `AuthController`, `lib/auth/api.ts` |
+| Station switcher redesigned: searchable dialog (bottom sheet on phones) grouped into reports, primary and other stations, with keyboard navigation, so long station lists stay usable | `WorkingStationSwitcher.tsx` |
 
 ## Open
 
-- The old `select-station` sign-in still rebinds a user's primary station; the working station switcher is the way to change station during a shift. Retire the in-session use of `select-station` once users have moved to the switcher.
 - KURA (default Act TRAFFIC_ACT on kuraweigh) runs in gross reporting mode with the settlement required before invoices, both by default.
 - zod is on major version 3; its advisory is fixed only in version 4, which is a separate upgrade.

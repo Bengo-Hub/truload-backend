@@ -47,6 +47,30 @@ public class AuthController : ControllerBase
     private static (IList<SecurityKey> keys, DateTime fetchedAt)? _jwksCache;
     private static readonly SemaphoreSlim _jwksCacheLock = new(1, 1);
 
+    private readonly TruLoad.Backend.Data.TruLoadDbContext _dbContext;
+
+    /// <summary>
+    /// The station rule shared by every sign-in path and by the tenant middleware: a user can work
+    /// at their primary station, at any station assigned to them (user_stations), or at any station
+    /// of the organisation when their primary station is the HQ station or they are Superuser or
+    /// System Admin. Signing in at a station never changes the user's primary station.
+    /// </summary>
+    private async Task<bool> CanWorkAtStationAsync(ApplicationUser user, Station station)
+    {
+        if (user.StationId == station.Id) return true;
+        if (user.StationId.HasValue)
+        {
+            var primary = await _stationRepository.GetByIdAsync(user.StationId.Value);
+            if (primary?.IsHq == true && primary.OrganizationId == station.OrganizationId) return true;
+        }
+        var roles = await _userManager.GetRolesAsync(user);
+        if (roles.Any(r => r.Equals("Superuser", StringComparison.OrdinalIgnoreCase)
+                           || r.Equals("System Admin", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        return await _dbContext.UserStations.AsNoTracking()
+            .AnyAsync(us => us.UserId == user.Id && us.StationId == station.Id);
+    }
+
     public AuthController(
         UserManager<ApplicationUser> userManager,
         RoleManager<ApplicationRole> roleManager,
@@ -60,8 +84,10 @@ public class AuthController : ControllerBase
         IStationRepository stationRepository,
         IConfiguration configuration,
         IHttpClientFactory httpClientFactory,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        TruLoad.Backend.Data.TruLoadDbContext dbContext)
     {
+        _dbContext = dbContext;
         _userManager = userManager;
         _roleManager = roleManager;
         _signInManager = signInManager;
@@ -200,6 +226,9 @@ public class AuthController : ControllerBase
                 ?? await _organizationRepository.GetByCodeAsync(codeTrimmed.ToLowerInvariant());
         }
 
+        // Station picked on the sign-in page; returned as the working station, primary unchanged.
+        Guid? loginWorkingStationId = null;
+
         // Superusers can log in to any org/station (platform admin); skip tenant org/station validation
         if (!isSuperUser && !string.IsNullOrWhiteSpace(request.OrganizationCode))
         {
@@ -227,13 +256,12 @@ public class AuthController : ControllerBase
                 }
                 if (user.StationId.HasValue)
                 {
-                    var userStation = await _stationRepository.GetByIdAsync(user.StationId.Value);
-                    var isHqUser = userStation?.IsHq ?? false;
-                    if (!isHqUser && user.StationId.Value != selectedStation.Id)
+                    if (!await CanWorkAtStationAsync(user, selectedStation))
                     {
                         _logger.LogWarning("User {Email} (station-linked) attempted login to station {StationCode}.", request.Email, request.StationCode);
-                        return StatusCode(403, new { message = "You can only log in to your assigned station." });
+                        return StatusCode(403, new { message = "You are not assigned to this station." });
                     }
+                    loginWorkingStationId = selectedStation.Id;
                 }
             }
         }
@@ -288,7 +316,7 @@ public class AuthController : ControllerBase
         }
 
         // Complete login (shared logic for normal login and post-2FA verification)
-        return await CompleteLoginAsync(user, require2FASetup, superuserContextOrg);
+        return await CompleteLoginAsync(user, require2FASetup, superuserContextOrg, workingStationId: loginWorkingStationId);
     }
 
     /// <summary>
@@ -296,7 +324,7 @@ public class AuthController : ControllerBase
     /// Used by both Login() and the 2FA verify endpoint.
     /// When require2FASetup is true, response includes requires2FASetup so frontend can force user to enable 2FA from profile.
     /// </summary>
-    private async Task<IActionResult> CompleteLoginAsync(ApplicationUser user, bool require2FASetup = false, Organization? contextOrg = null, bool isPlatformOwner = false)
+    private async Task<IActionResult> CompleteLoginAsync(ApplicationUser user, bool require2FASetup = false, Organization? contextOrg = null, bool isPlatformOwner = false, Guid? workingStationId = null)
     {
         var roles = await _userManager.GetRolesAsync(user);
 
@@ -396,6 +424,8 @@ public class AuthController : ControllerBase
                 tenantUseCase,
                 enabledModules,
                 stationId = user.StationId,
+                // Station the user chose on the sign-in page; the app starts working there.
+                workingStationId,
                 isHqUser,
                 departmentId = user.DepartmentId
             },
@@ -1214,18 +1244,14 @@ public class AuthController : ControllerBase
         }
         else if (!string.IsNullOrWhiteSpace(request.AccessToken))
         {
-            // Local path: validate existing access token
-            var userId = _jwtService.GetUserIdFromToken(request.AccessToken);
-            if (!userId.HasValue)
-                return Unauthorized(new { message = "Invalid access token" });
-
-            user = await _userManager.FindByIdAsync(userId.Value.ToString());
-            if (user == null)
-                return Unauthorized(new { message = "User not found" });
+            // Retired 2026-12-13: changing station during a session used to rebind the user's
+            // primary station here (an HQ user lost HQ access). The working station switcher
+            // sends X-Station-ID instead and keeps the session and the primary station.
+            return BadRequest(new { message = "Change station with the station switcher in the app; signing in again is not needed." });
         }
         else
         {
-            return BadRequest(new { message = "Either ssoExchangeToken or accessToken is required" });
+            return BadRequest(new { message = "ssoExchangeToken is required" });
         }
 
         // Find station by code, scoped to the resolved context org (SSO path) or the user's own
@@ -1242,15 +1268,23 @@ public class AuthController : ControllerBase
         if (station == null)
             return NotFound(new { message = "Station not found or not active" });
 
-        // Bind the station to the user and issue full JWT. For a platform owner drilling into a
-        // different org than their own, OrganizationId is intentionally NOT overwritten here —
-        // contextOrg carries the drill-in target through to CompleteLoginAsync instead, the same
-        // pattern the local Login() endpoint already uses for a Superuser + OrganizationCode.
+        // A user who already has a primary station keeps it: the picked station becomes the
+        // working station, allowed by the shared station rule. Only a user with no station yet
+        // (first SSO sign-in) and a platform owner drilling into another organisation are bound
+        // to the picked station. For a platform owner, OrganizationId is intentionally NOT
+        // overwritten; contextOrg carries the drill-in target through to CompleteLoginAsync.
+        if (user.StationId.HasValue && !isPlatformOwner)
+        {
+            if (!await CanWorkAtStationAsync(user, station))
+                return StatusCode(403, new { message = "You are not assigned to this station." });
+            return await CompleteLoginAsync(user, contextOrg: contextOrg, isPlatformOwner: isPlatformOwner, workingStationId: station.Id);
+        }
+
         user.StationId = station.Id;
         user.UpdatedAt = DateTime.UtcNow;
         await _userManager.UpdateAsync(user);
 
-        return await CompleteLoginAsync(user, contextOrg: contextOrg, isPlatformOwner: isPlatformOwner);
+        return await CompleteLoginAsync(user, contextOrg: contextOrg, isPlatformOwner: isPlatformOwner, workingStationId: station.Id);
     }
 
     /// <summary>
