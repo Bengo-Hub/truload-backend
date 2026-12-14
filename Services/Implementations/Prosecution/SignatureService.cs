@@ -2,6 +2,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.EntityFrameworkCore;
 using TruLoad.Backend.Data;
 using TruLoad.Backend.Models.Prosecution;
+using TruLoad.Backend.Services.Implementations.Auth;
 using TruLoad.Backend.Services.Interfaces.Infrastructure;
 
 namespace TruLoad.Backend.Services.Implementations.Prosecution;
@@ -23,14 +24,89 @@ public class SignatureService
     private readonly IBlobStorageService _blobs;
     private readonly ILogger<SignatureService> _logger;
     private readonly Microsoft.Extensions.Caching.Memory.IMemoryCache _cache;
+    private readonly AuthApiSignatureClient _authSignatures;
 
     public SignatureService(TruLoadDbContext context, IBlobStorageService blobs, ILogger<SignatureService> logger,
-        Microsoft.Extensions.Caching.Memory.IMemoryCache cache)
+        Microsoft.Extensions.Caching.Memory.IMemoryCache cache, AuthApiSignatureClient authSignatures)
     {
         _context = context;
         _blobs = blobs;
         _logger = logger;
         _cache = cache;
+        _authSignatures = authSignatures;
+    }
+
+    // ── Officers (users) ─────────────────────────────────────────────────────
+    // An account linked to Codevertex SSO keeps its signature in auth-api, shared with every other
+    // Codevertex service and never copied here. KURA local accounts (no SSO link) keep theirs in
+    // TruLoad's private storage as before.
+
+    /// <summary>The auth-api user id this account signs in with, or null for a local-only account.</summary>
+    public async Task<Guid?> SsoUserIdAsync(Guid userId, CancellationToken ct = default)
+    {
+        if (!_authSignatures.Enabled) return null;
+        var key = await _context.UserLogins.AsNoTracking()
+            .Where(l => l.UserId == userId && l.LoginProvider == SsoAccountLink.Provider)
+            .Select(l => l.ProviderKey)
+            .FirstOrDefaultAsync(ct);
+        return Guid.TryParse(key, out var id) ? id : null;
+    }
+
+    /// <summary>Whether the officer has a saved signature, and when it last changed.</summary>
+    public async Task<(bool Exists, DateTime? UpdatedAt)> UserSignatureMetaAsync(Guid userId, CancellationToken ct = default)
+    {
+        if (await SsoUserIdAsync(userId, ct) is { } ssoId)
+        {
+            var meta = await _authSignatures.GetMetaAsync(ssoId, ct);
+            if (meta != null) return (meta.Exists, meta.UpdatedAt);
+        }
+        var local = await FindAsync(SignatureOwnerTypes.User, userId, ct);
+        return (local != null, local?.UpdatedAt);
+    }
+
+    /// <summary>The officer's saved signature PNG, from auth-api for SSO accounts, else local.</summary>
+    public async Task<byte[]?> UserSignatureImageAsync(Guid userId, CancellationToken ct = default)
+    {
+        if (await SsoUserIdAsync(userId, ct) is { } ssoId)
+        {
+            var (image, meta) = await _authSignatures.GetAsync(ssoId, ct);
+            if (image != null || meta != null) return image;
+        }
+        var path = await _context.PersonSignatures.AsNoTracking()
+            .Where(s => s.OwnerType == SignatureOwnerTypes.User && s.OwnerId == userId)
+            .Select(s => s.BlobPath)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        return await _cache.GetOrCreateAsync($"signature-image:{path}", async entry =>
+        {
+            entry.SlidingExpiration = TimeSpan.FromHours(6);
+            entry.Size = 1;
+            return await ReadBlobAsync(path, ct);
+        });
+    }
+
+    /// <summary>
+    /// Saves the officer's signature: in auth-api for SSO accounts (any local copy is then removed,
+    /// so there is one signature per person), else locally.
+    /// </summary>
+    public async Task<DateTime?> SaveUserSignatureAsync(Guid userId, string signatureDataUrl, CancellationToken ct = default)
+    {
+        DecodePng(signatureDataUrl);
+        if (await SsoUserIdAsync(userId, ct) is { } ssoId)
+        {
+            await _authSignatures.SaveAsync(ssoId, signatureDataUrl, ct);
+            await DeleteAsync(SignatureOwnerTypes.User, userId, ct);
+            return (await _authSignatures.GetMetaAsync(ssoId, ct))?.UpdatedAt ?? DateTime.UtcNow;
+        }
+        return (await SaveAsync(SignatureOwnerTypes.User, userId, signatureDataUrl, userId, ct)).UpdatedAt;
+    }
+
+    /// <summary>Hard deletes the officer's saved signature, wherever it is kept.</summary>
+    public async Task DeleteUserSignatureAsync(Guid userId, CancellationToken ct = default)
+    {
+        if (await SsoUserIdAsync(userId, ct) is { } ssoId)
+            await _authSignatures.DeleteAsync(ssoId, ct);
+        await DeleteAsync(SignatureOwnerTypes.User, userId, ct);
     }
 
     /// <summary>
@@ -44,28 +120,16 @@ public class SignatureService
         if (userId is not { } id || id == Guid.Empty) return null;
 
         var name = await _context.Users.AsNoTracking().Where(u => u.Id == id).Select(u => u.FullName).FirstOrDefaultAsync(ct);
-        var path = await _context.PersonSignatures.AsNoTracking()
-            .Where(s => s.OwnerType == SignatureOwnerTypes.User && s.OwnerId == id)
-            .Select(s => s.BlobPath)
-            .FirstOrDefaultAsync(ct);
 
         byte[]? image = null;
-        if (!string.IsNullOrWhiteSpace(path))
+        try
         {
-            try
-            {
-                image = await _cache.GetOrCreateAsync($"signature-image:{path}", async entry =>
-                {
-                    entry.SlidingExpiration = TimeSpan.FromHours(6);
-                    entry.Size = 1;
-                    return await ReadBlobAsync(path, ct);
-                });
-            }
-            catch (Exception ex)
-            {
-                // A missing image never blocks a document; the line is left for a wet signature.
-                _logger.LogWarning(ex, "Signature image for user {UserId} could not be read", id);
-            }
+            image = await UserSignatureImageAsync(id, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A missing image never blocks a document; the line is left for a wet signature.
+            _logger.LogWarning(ex, "Signature image for user {UserId} could not be read", id);
         }
 
         return name == null && image == null ? null : new TruLoad.Backend.Services.Implementations.Infrastructure.PdfDocuments.DocumentSigner(name, image);
@@ -130,7 +194,12 @@ public class SignatureService
         string documentFolder, Guid userId, CancellationToken ct = default)
     {
         byte[] bytes;
-        if (useSaved)
+        if (useSaved && ownerType == SignatureOwnerTypes.User && ownerId.HasValue)
+        {
+            bytes = await UserSignatureImageAsync(ownerId.Value, ct)
+                ?? throw new InvalidOperationException("There is no saved signature to use for this person. Please sign on the pad.");
+        }
+        else if (useSaved)
         {
             if (ownerType == null || !ownerId.HasValue)
                 throw new InvalidOperationException("There is no saved signature to use for this person.");
@@ -145,7 +214,9 @@ public class SignatureService
             if (string.IsNullOrWhiteSpace(dataUrl))
                 throw new ArgumentException("A signature is required.");
             bytes = DecodePng(dataUrl);
-            if (saveToProfile && ownerType != null && ownerId.HasValue)
+            if (saveToProfile && ownerType == SignatureOwnerTypes.User && ownerId.HasValue)
+                await SaveUserSignatureAsync(ownerId.Value, dataUrl, ct);
+            else if (saveToProfile && ownerType != null && ownerId.HasValue)
                 await SaveAsync(ownerType, ownerId.Value, dataUrl, userId, ct);
         }
 

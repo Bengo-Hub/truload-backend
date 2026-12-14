@@ -180,7 +180,7 @@ public class SettlementService
             OffenceTextDriver = settings.OffenceTextDriver,
             OffenceTextOwner = settings.OffenceTextOwner,
             RequiredBeforeInvoice = settings.RequiredBeforeInvoice,
-            OfficerHasSavedSignature = await _signatures.FindAsync(SignatureOwnerTypes.User, officerUserId, ct) != null,
+            OfficerHasSavedSignature = (await _signatures.UserSignatureMetaAsync(officerUserId, ct)).Exists,
             Parties = parties
         };
     }

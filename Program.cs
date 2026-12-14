@@ -517,6 +517,9 @@ builder.Services.AddScoped<IComplianceCertificateService, ComplianceCertificateS
 
 // Prosecution services
 builder.Services.AddScoped<IProsecutionService, ProsecutionService>();
+builder.Services.AddHttpClient(nameof(TruLoad.Backend.Services.Implementations.Auth.AuthApiSignatureClient),
+    c => c.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<TruLoad.Backend.Services.Implementations.Auth.AuthApiSignatureClient>();
 builder.Services.AddScoped<TruLoad.Backend.Services.Implementations.Prosecution.SignatureService>();
 builder.Services.AddScoped<TruLoad.Backend.Services.Implementations.Prosecution.SettlementService>();
 

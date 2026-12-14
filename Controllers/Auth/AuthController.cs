@@ -1115,6 +1115,7 @@ public class AuthController : ControllerBase
         // RoleSyncService) give the matching TruLoad role. Additive only: a role taken away in TruLoad
         // comes back only while the SSO role is still held, and nothing here removes a role.
         await GrantSsoMappedRolesAsync(user, ssoPrincipal);
+        await LinkSsoAccountAsync(user, ssoPrincipal);
 
         // 5. Issue short-lived SSO exchange token (station selection required before full session).
         // Embeds the RESOLVED org (may differ from user.OrganizationId for a platform owner) so
@@ -1285,6 +1286,34 @@ public class AuthController : ControllerBase
         await _userManager.UpdateAsync(user);
 
         return await CompleteLoginAsync(user, contextOrg: contextOrg, isPlatformOwner: isPlatformOwner, workingStationId: station.Id);
+    }
+
+    /// <summary>
+    /// Records which Codevertex SSO account this TruLoad account signs in with (AspNetUserLogins),
+    /// so services such as saved signatures can reach the user in auth-api. Never blocks the sign-in.
+    /// </summary>
+    private async Task LinkSsoAccountAsync(ApplicationUser user, ClaimsPrincipal ssoPrincipal)
+    {
+        var sub = ssoPrincipal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+                  ?? ssoPrincipal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(sub, out _)) return;
+        try
+        {
+            var logins = await _userManager.GetLoginsAsync(user);
+            if (logins.Any(l => l.LoginProvider == TruLoad.Backend.Services.Implementations.Auth.SsoAccountLink.Provider && l.ProviderKey == sub))
+                return;
+            foreach (var stale in logins.Where(l => l.LoginProvider == TruLoad.Backend.Services.Implementations.Auth.SsoAccountLink.Provider))
+                await _userManager.RemoveLoginAsync(user, stale.LoginProvider, stale.ProviderKey);
+            var result = await _userManager.AddLoginAsync(user,
+                new UserLoginInfo(TruLoad.Backend.Services.Implementations.Auth.SsoAccountLink.Provider, sub, "Codevertex SSO"));
+            if (!result.Succeeded)
+                _logger.LogWarning("SSO account link not saved for {UserId}: {Errors}", user.Id,
+                    string.Join(", ", result.Errors.Select(e => e.Description)));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SSO account link failed for {UserId}", user.Id);
+        }
     }
 
     /// <summary>

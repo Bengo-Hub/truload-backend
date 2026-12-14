@@ -221,15 +221,8 @@ public sealed class RoleSyncService : BackgroundService
         }
     }
 
-    private bool Enabled(out string baseUrl, out string apiKey)
-    {
-        baseUrl = _configuration["Auth:BaseUrl"] ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(baseUrl))
-            baseUrl = _configuration["Auth:SsoIssuer"] ?? string.Empty;
-        baseUrl = baseUrl.Trim().TrimEnd('/');
-        apiKey = (_configuration["INTERNAL_SERVICE_KEY"] ?? string.Empty).Trim();
-        return baseUrl.Length > 0 && apiKey.Length > 0;
-    }
+    private bool Enabled(out string baseUrl, out string apiKey) =>
+        TruLoad.Backend.Services.Implementations.Auth.AuthApiEndpoint.TryGet(_configuration, out baseUrl, out apiKey);
 
     /// <summary>Loads the active roles with their permission codes under their SSO codes.</summary>
     public static async Task<List<SsoRole>> LoadCatalogueAsync(TruLoadDbContext db, CancellationToken ct)

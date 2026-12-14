@@ -146,25 +146,33 @@ public class SettlementController : ControllerBase
     [HttpGet("me/signature/meta")]
     public async Task<IActionResult> MySignatureMeta(CancellationToken ct)
     {
-        var s = await _signatures.FindAsync(SignatureOwnerTypes.User, UserId, ct);
-        return Ok(new SignatureMetaDto { Exists = s != null, UpdatedAt = s?.UpdatedAt });
+        var (exists, updatedAt) = await _signatures.UserSignatureMetaAsync(UserId, ct);
+        return Ok(new SignatureMetaDto { Exists = exists, UpdatedAt = updatedAt });
     }
 
+    // SSO accounts read and write the signature shared through auth-api; local accounts keep theirs here.
     [HttpGet("me/signature")]
-    public Task<IActionResult> MySignature(CancellationToken ct) => ImageResult(SignatureOwnerTypes.User, UserId, ct);
+    public async Task<IActionResult> MySignature(CancellationToken ct)
+    {
+        var image = await _signatures.UserSignatureImageAsync(UserId, ct);
+        if (image == null) return NotFound(new { message = "No saved signature." });
+        Response.Headers.CacheControl = "no-store";
+        return File(image, "image/png");
+    }
 
     [HttpPut("me/signature")]
     public Task<IActionResult> SaveMySignature([FromBody] SaveSignatureRequest request, CancellationToken ct) =>
         Run(async () =>
         {
-            var s = await _signatures.SaveAsync(SignatureOwnerTypes.User, UserId, request.SignatureDataUrl, UserId, ct);
-            return new SignatureMetaDto { Exists = true, UpdatedAt = s.UpdatedAt };
+            var updatedAt = await _signatures.SaveUserSignatureAsync(UserId, request.SignatureDataUrl, ct);
+            return new SignatureMetaDto { Exists = true, UpdatedAt = updatedAt };
         });
 
     [HttpDelete("me/signature")]
     public async Task<IActionResult> DeleteMySignature(CancellationToken ct)
     {
-        await _signatures.DeleteAsync(SignatureOwnerTypes.User, UserId, ct);
+        try { await _signatures.DeleteUserSignatureAsync(UserId, ct); }
+        catch (InvalidOperationException ex) { return StatusCode(503, new { message = ex.Message }); }
         return NoContent();
     }
 
