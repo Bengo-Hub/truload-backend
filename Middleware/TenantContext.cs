@@ -22,6 +22,14 @@ public interface ITenantContext
     Guid? StationId { get; }
 
     /// <summary>
+    /// True for users who may work at every station of the organisation (HQ station users,
+    /// Superuser, System Admin). For them <see cref="StationId"/> is only the working station
+    /// (where new records are made); reads are not narrowed to it, so a case, weighing or
+    /// prosecution from another station still opens.
+    /// </summary>
+    bool CanAccessAllStations { get; }
+
+    /// <summary>
     /// Organization code for the current tenant (e.g., "KENHA", "KURA").
     /// </summary>
     string OrganizationCode { get; }
@@ -46,6 +54,7 @@ public class TenantContext : ITenantContext
 {
     public Guid OrganizationId { get; set; }
     public Guid? StationId { get; set; }
+    public bool CanAccessAllStations { get; set; }
     public string OrganizationCode { get; set; } = string.Empty;
     public bool IsExplicitTenant { get; set; }
     public bool IsTestMode { get; set; }
@@ -429,6 +438,13 @@ public class TenantContextMiddleware
         tenantContext.OrganizationId = orgId ?? Guid.Empty;
         tenantContext.StationId = stationId;
         tenantContext.IsExplicitTenant = isExplicit;
+
+        // Same rule as the controllers' isHqOrAdmin and the station access check.
+        var user = context.User;
+        tenantContext.CanAccessAllStations = user.Identity?.IsAuthenticated == true
+            && (user.FindFirst("is_hq_user")?.Value == "true"
+                || user.IsInRole("Superuser")
+                || user.IsInRole("System Admin"));
     }
 }
 

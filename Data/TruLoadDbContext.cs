@@ -412,11 +412,14 @@ public class TruLoadDbContext : IdentityDbContext<ApplicationUser, ApplicationRo
         }
         else
         {
-            // Platform owners bypass all tenant filtering; regular users filtered by org + optional station
+            // Platform owners bypass all tenant filtering; regular users filtered by org + optional station.
+            // Users who may work at every station (HQ, Superuser, System Admin) are never narrowed to
+            // their working station: it only decides where new records go (14 Dec 2026 field fix).
             modelBuilder.Entity<T>().HasQueryFilter(e =>
                 _tenantContext.OrganizationId == Guid.Empty ||
                 (e.OrganizationId == _tenantContext.OrganizationId &&
-                 (!_tenantContext.StationId.HasValue || e.StationId == null || e.StationId == _tenantContext.StationId)));
+                 (!_tenantContext.StationId.HasValue || _tenantContext.CanAccessAllStations
+                  || e.StationId == null || e.StationId == _tenantContext.StationId)));
         }
     }
 
