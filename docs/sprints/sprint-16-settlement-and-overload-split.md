@@ -75,7 +75,7 @@ Field fix, 14 Dec (17f21a8): after the working station switcher went live, HQ an
 ## Open
 
 - Shared user signatures: auth-api owns them (deployed 14 Dec), shared-ui-lib v0.1.166 holds the pad, auth-client v0.21.0 the Go client. TruLoad now reads and saves SSO officers' signatures through auth-api (linked on their next SSO sign-in) and keeps its own store for KURA local accounts, drivers and owners. Approvals in ERP, Treasury, Inventory and Projects come next.
-- Decision pending: replacing a signature deletes the old image, so a re-rendered document shows the current signature. Approval records that must stay fixed need their own copy (settlements already keep one).
+- Decided 14 Dec: approvals keep a fixed copy of the signature (settlements already do). Weight tickets, invoices and receipts print the officer's current signature when rendered.
 - KURA `app_base_url` is set (14 Dec), so archive emails link to its own site.
 
 - KURA (default Act TRAFFIC_ACT on kuraweigh) runs in gross reporting mode with the settlement required before invoices, both by default.
