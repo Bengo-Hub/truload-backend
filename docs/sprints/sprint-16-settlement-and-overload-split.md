@@ -70,10 +70,12 @@ Monthly availability: share of five minute slots in the month with a `service_he
 
 Before this, audit entries were never removed: a purge method existed but nothing called it, and nothing was emailed.
 
+Field fix, 14 Dec (17f21a8): after the working station switcher went live, HQ and System Admin users were limited to their working station by the global query filter. Charge calculation returned 404 for weighings from other stations, so the Create Prosecution Case button never showed. Permissions were correct all along. HQ, Superuser and System Admin users now see every station again; the working station only decides where new records are saved.
+
 ## Open
 
-- Shared user signatures across ERP, Treasury, Inventory, Projects and TruLoad: auth-api owns the signature (private R2, shared cache and CDN), shared-ui-lib holds the pad, httpware the Go client. TruLoad then reads auth-api for SSO users and keeps its own store for KURA local accounts, drivers and owners.
-- A tenant on its own domain (KURA) needs `app_base_url` in its organisation metadata so archive emails link to its own site.
+- Shared user signatures across ERP, Treasury, Inventory, Projects and TruLoad: auth-api owns the signature (private R2, shared cache and CDN), shared-ui-lib holds the pad (v0.1.166), auth-client the Go client. The auth-api and auth-client parts are written and waiting for build and tests. TruLoad then reads auth-api for SSO users and keeps its own store for KURA local accounts, drivers and owners.
+- KURA `app_base_url` is set (14 Dec), so archive emails link to its own site.
 
 - KURA (default Act TRAFFIC_ACT on kuraweigh) runs in gross reporting mode with the settlement required before invoices, both by default.
 - zod is on major version 3; its advisory is fixed only in version 4, which is a separate upgrade.
