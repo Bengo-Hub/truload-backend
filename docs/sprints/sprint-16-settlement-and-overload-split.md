@@ -70,11 +70,11 @@ Monthly availability: share of five minute slots in the month with a `service_he
 
 Before this, audit entries were never removed: a purge method existed but nothing called it, and nothing was emailed.
 
-Field fix, 14 Dec (17f21a8): after the working station switcher went live, HQ and System Admin users were limited to their working station by the global query filter. Charge calculation returned 404 for weighings from other stations, so the Create Prosecution Case button never showed. Permissions were correct all along. HQ, Superuser and System Admin users now see every station again; the working station only decides where new records are saved.
+Field fix, 14 Dec (17f21a8): after the working station switcher went live, HQ and System Admin users were limited to their working station by the global query filter. Charge calculation returned 404 for weighings from other stations, so the Create Prosecution Case button never showed. Permissions were correct all along. HQ, Superuser and System Admin users now see every station again; the working station only decides where new records are saved. Confirmed on the test site: a System Admin opened a prosecution four minutes after the deploy and three more on 15 Dec.
 
 ## Open
 
-- Shared user signatures: auth-api owns them (deployed 14 Dec), shared-ui-lib v0.1.166 holds the pad, auth-client v0.21.0 the Go client. TruLoad now reads and saves SSO officers' signatures through auth-api (linked on their next SSO sign-in) and keeps its own store for KURA local accounts, drivers and owners. Approvals in ERP, Treasury, Inventory and Projects come next.
+- Shared user signatures: auth-api owns them (deployed 14 Dec), shared-ui-lib v0.1.166 holds the pad, auth-client v0.21.0 the Go client. TruLoad now reads and saves SSO officers' signatures through auth-api (linked on their next SSO sign-in) and keeps its own store for KURA local accounts, drivers and owners. ERP, Inventory and Projects approvals are live (15 Dec); Treasury is in progress. No officer has signed in through SSO since the TruLoad release, so the shared path is still to be confirmed in use.
 - Decided 14 Dec: approvals keep a fixed copy of the signature (settlements already do). Weight tickets, invoices and receipts print the officer's current signature when rendered.
 - KURA `app_base_url` is set (14 Dec), so archive emails link to its own site.
 
