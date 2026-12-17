@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,7 +8,9 @@ using StackExchange.Redis;
 using TruLoad.Backend.Data;
 using TruLoad.Backend.DTOs.Financial;
 using TruLoad.Backend.Middleware;
+using TruLoad.Backend.Models.System;
 using TruLoad.Backend.Services.Interfaces.Financial;
+using TruLoad.Backend.Services.Interfaces.Infrastructure;
 using TruLoad.Backend.Services.Interfaces.System;
 
 namespace TruLoad.Backend.Services.Implementations.Financial;
@@ -21,6 +24,7 @@ public class ECitizenService : IECitizenService
 {
     private const string ProviderName = "ecitizen_pesaflow";
     private const string ServiceId = "235330"; // Pesaflow service ID
+    private const int MaxBillRefAttempts = 10;
 
     // Tenant-aware Redis key — each org gets its own cached OAuth token.
     // A single shared key would cause truload-default test tokens to be served to KURA live requests.
@@ -32,6 +36,7 @@ public class ECitizenService : IECitizenService
     private readonly IReceiptService _receiptService;
     private readonly IConnectionMultiplexer _redis;
     private readonly ITenantContext _tenantContext;
+    private readonly IDocumentNumberService _documentNumberService;
     private readonly ILogger<ECitizenService> _logger;
 
     public ECitizenService(
@@ -41,6 +46,7 @@ public class ECitizenService : IECitizenService
         IReceiptService receiptService,
         IConnectionMultiplexer redis,
         ITenantContext tenantContext,
+        IDocumentNumberService documentNumberService,
         ILogger<ECitizenService> logger)
     {
         _httpClient = httpClient;
@@ -49,6 +55,7 @@ public class ECitizenService : IECitizenService
         _receiptService = receiptService;
         _redis = redis;
         _tenantContext = tenantContext;
+        _documentNumberService = documentNumberService;
         _logger = logger;
     }
 
@@ -222,48 +229,99 @@ public class ECitizenService : IECitizenService
         _logger.LogDebug("Pesaflow identifiers resolved: apiClientId={ApiClientId}, serviceId={ServiceId}, invoiceNo={InvoiceNo}",
             apiClientId, serviceId, invoice.InvoiceNo);
 
-        // Compose secure hash: apiClientID + amount + serviceID + clientIDNumber + currency + billRefNumber + billDesc + clientName + secret
-        var dataString = $"{apiClientId}{amount}{serviceId}{clientIdNumber}{invoice.Currency}{invoice.InvoiceNo}{billDesc}{request.ClientName}{apiSecret}";
-        var secureHash = ComputeSecureHash(dataString, apiKey);
-
-        // Use iframe endpoint (correct Pesaflow flow) with form-urlencoded and camelCase keys
-        var formData = new Dictionary<string, string>
+        // Built per attempt: the hash, the bill reference and the return URLs all carry InvoiceNo.
+        Dictionary<string, string> BuildFormData()
         {
-            ["apiClientID"] = apiClientId,
-            ["serviceID"] = serviceId,
-            ["billDesc"] = billDesc,
-            ["currency"] = invoice.Currency,
-            ["billRefNumber"] = invoice.InvoiceNo,
-            ["clientMSISDN"] = request.ClientMsisdn ?? "",
-            ["clientName"] = request.ClientName,
-            ["clientIDNumber"] = clientIdNumber,
-            ["clientEmail"] = request.ClientEmail ?? "",
-            ["amountExpected"] = amount,
-            // Point Pesaflow's redirect callbacks directly at the tenant frontend result page,
-            // carrying the invoice ref + status so the SPA can reconcile and render the receipt.
-            // (Bypasses the API host so the browser never lands on a 404 API route.)
-            ["callBackURLOnSuccess"] = BuildResultPageUrl(resultBaseUrl, orgSlug, invoice.InvoiceNo, "success"),
-            ["callBackURLOnFailure"] = BuildResultPageUrl(resultBaseUrl, orgSlug, invoice.InvoiceNo, "failed"),
-            ["callBackURLOnTimeout"] = BuildResultPageUrl(resultBaseUrl, orgSlug, invoice.InvoiceNo, "timeout"),
-            ["notificationURL"] = config.WebhookUrl ?? "",
-            ["secureHash"] = secureHash,
-            ["format"] = "json",
-            ["sendSTK"] = "false"
-        };
+            // Compose secure hash: apiClientID + amount + serviceID + clientIDNumber + currency + billRefNumber + billDesc + clientName + secret
+            var dataString = $"{apiClientId}{amount}{serviceId}{clientIdNumber}{invoice.Currency}{invoice.InvoiceNo}{billDesc}{request.ClientName}{apiSecret}";
+            var secureHash = ComputeSecureHash(dataString, apiKey);
+
+            // Use iframe endpoint (correct Pesaflow flow) with form-urlencoded and camelCase keys
+            return new Dictionary<string, string>
+            {
+                ["apiClientID"] = apiClientId,
+                ["serviceID"] = serviceId,
+                ["billDesc"] = billDesc,
+                ["currency"] = invoice.Currency,
+                ["billRefNumber"] = invoice.InvoiceNo,
+                ["clientMSISDN"] = request.ClientMsisdn ?? "",
+                ["clientName"] = request.ClientName,
+                ["clientIDNumber"] = clientIdNumber,
+                ["clientEmail"] = request.ClientEmail ?? "",
+                ["amountExpected"] = amount,
+                // Point Pesaflow's redirect callbacks directly at the tenant frontend result page,
+                // carrying the invoice ref + status so the SPA can reconcile and render the receipt.
+                // (Bypasses the API host so the browser never lands on a 404 API route.)
+                ["callBackURLOnSuccess"] = BuildResultPageUrl(resultBaseUrl, orgSlug, invoice.InvoiceNo, "success"),
+                ["callBackURLOnFailure"] = BuildResultPageUrl(resultBaseUrl, orgSlug, invoice.InvoiceNo, "failed"),
+                ["callBackURLOnTimeout"] = BuildResultPageUrl(resultBaseUrl, orgSlug, invoice.InvoiceNo, "timeout"),
+                ["notificationURL"] = config.WebhookUrl ?? "",
+                ["secureHash"] = secureHash,
+                ["format"] = "json",
+                ["sendSTK"] = "false"
+            };
+        }
 
         var baseUrl = NormalizeBaseUrl(config.BaseUrl);
-        var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/PaymentAPI/iframev2.1.php")
+
+        async Task<(HttpResponseMessage Response, string Body)> SendAsync()
         {
-            Content = new FormUrlEncodedContent(formData)
-        };
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/PaymentAPI/iframev2.1.php")
+            {
+                Content = new FormUrlEncodedContent(BuildFormData())
+            };
+            var resp = await _httpClient.SendAsync(httpRequest, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+
+            _logger.LogInformation("Pesaflow iframe invoice creation response for {InvoiceNo}: {StatusCode} {Body}",
+                invoice.InvoiceNo, resp.StatusCode, body);
+            return (resp, body);
+        }
+
+        var checkoutEnv = config.Environment?.ToLowerInvariant() ?? "test";
+        var checkoutMode = checkoutEnv is "production" or "live" ? "redirect" : "iframe";
 
         try
         {
-            var response = await _httpClient.SendAsync(httpRequest, ct);
-            var responseBody = await response.Content.ReadAsStringAsync(ct);
+            var (response, responseBody) = await SendAsync();
 
-            _logger.LogInformation("Pesaflow iframe invoice creation response: {StatusCode} {Body}",
-                response.StatusCode, responseBody);
+            // Pesaflow keeps every bill reference forever, including those of invoices since deleted here.
+            for (var attempt = 1; attempt < MaxBillRefAttempts && IsBillRefTaken(response, responseBody); attempt++)
+            {
+                // The reference is taken by this invoice's own bill (checkout reopened): reuse that bill.
+                if (!string.IsNullOrEmpty(invoice.PesaflowInvoiceNumber) && !string.IsNullOrEmpty(invoice.PesaflowPaymentLink))
+                {
+                    return new PesaflowInvoiceResponse
+                    {
+                        Success = true,
+                        PesaflowInvoiceNumber = invoice.PesaflowInvoiceNumber,
+                        PaymentLink = invoice.PesaflowPaymentLink,
+                        GatewayFee = invoice.PesaflowGatewayFee ?? 0m,
+                        AmountNet = invoice.PesaflowAmountNet ?? 0m,
+                        TotalAmount = invoice.PesaflowTotalAmount ?? 0m,
+                        Currency = invoice.Currency,
+                        Message = "Existing Pesaflow bill reused",
+                        CheckoutMode = checkoutMode
+                    };
+                }
+
+                // Only an unpaid invoice with no Pesaflow bill may be renumbered.
+                if (invoice.Status != "pending" || !string.IsNullOrEmpty(invoice.PesaflowInvoiceNumber))
+                    break;
+
+                var oldNumber = invoice.InvoiceNo;
+                var newNumber = await _documentNumberService.GenerateNumberAsync(
+                    invoice.OrganizationId, null, DocumentTypes.Invoice);
+                invoice.InvoiceNo = newNumber;
+                invoice.UpdatedAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync(ct);
+
+                _logger.LogWarning(
+                    "Pesaflow bill reference {OldInvoiceNo} already taken; invoice {InvoiceId} renumbered to {NewInvoiceNo}",
+                    oldNumber, invoice.Id, newNumber);
+
+                (response, responseBody) = await SendAsync();
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -303,9 +361,6 @@ public class ECitizenService : IECitizenService
             invoice.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync(ct);
 
-            var env = config.Environment?.ToLowerInvariant() ?? "test";
-            var checkoutMode = (env == "production" || env == "live") ? "redirect" : "iframe";
-
             return new PesaflowInvoiceResponse
             {
                 Success = true,
@@ -335,6 +390,10 @@ public class ECitizenService : IECitizenService
             };
         }
     }
+
+    private static bool IsBillRefTaken(HttpResponseMessage response, string body) =>
+        response.StatusCode == HttpStatusCode.UnprocessableEntity
+        && body.Contains("BillRefNumber already taken", StringComparison.OrdinalIgnoreCase);
 
     public async Task<PesaflowPaymentStatusResponse?> QueryPaymentStatusAsync(
         string invoiceRefNo, CancellationToken ct = default)
