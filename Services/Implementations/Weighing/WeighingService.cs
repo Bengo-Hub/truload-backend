@@ -172,6 +172,8 @@ public class WeighingService : IWeighingService
             }
         }
 
+        await _dbContext.EnsureCanWeighAtAsync(stationId);
+
         // Validate scale test requirement
         var isScaleTestRequired = await _settingsService.GetSettingValueAsync(SettingKeys.WeighingScaleTestRequired, false);
         var hasValidScaleTest = await _scaleTestRepository.HasPassedDailyCalibrationalAsync(stationId, bound);
@@ -1396,6 +1398,9 @@ public class WeighingService : IWeighingService
                     markedCount, vehicleRegNumber);
             }
         }
+
+        if (transaction == null)
+            await _dbContext.EnsureCanWeighAtAsync(request.StationId);
 
         // 3. Validate scale test requirement
         var isScaleTestRequired = await _settingsService.GetSettingValueAsync(SettingKeys.WeighingScaleTestRequired, false);

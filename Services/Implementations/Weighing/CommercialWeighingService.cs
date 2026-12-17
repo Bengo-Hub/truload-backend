@@ -78,6 +78,8 @@ public class CommercialWeighingService : ICommercialWeighingService
         InitiateCommercialWeighingRequest request,
         Guid userId)
     {
+        await _dbContext.EnsureCanWeighAtAsync(request.StationId);
+
         // Resolve vehicle
         Guid vehicleId;
         string vehicleRegNo;
