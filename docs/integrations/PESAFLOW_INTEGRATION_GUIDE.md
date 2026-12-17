@@ -144,12 +144,14 @@ else:
 ```
 
 **TruLoad Actions:**
-1. Verify `token_hash`
-2. Find Invoice by `client_invoice_ref` or `invoice_number`
-3. Update Invoice status to "paid"
-4. Save `payment_reference` to Invoice
-5. Trigger Receipt generation
-6. Return HTTP 200 to Pesaflow
+1. Read the body as JSON or as a form, and store it unchanged in `payment_callbacks`
+2. Find the invoice by `invoice_number` (the bill) or `client_invoice_ref`, in the shared database and in every dedicated tenant database, then work in that tenant's scope
+3. Verify `token_hash` with that tenant's credentials. If it does not match, ask the payment status endpoint (4.2) and record only what it confirms
+4. Treat `amount_paid` as the total paid on the bill: take off what is already on receipts and leave out the eCitizen service fee
+5. Record the receipt, which marks the invoice paid once the balance is zero
+6. Return HTTP 200. If processing fails, Hangfire retries it
+
+The webhook URL must use the API host. The web app host (`AppBaseUrl`) does not serve `/api`.
 
 ### 4.2 Fallback: Payment Status Polling
 

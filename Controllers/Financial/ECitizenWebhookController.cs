@@ -1,57 +1,72 @@
+using Hangfire;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using TruLoad.Backend.DTOs.Financial;
-using TruLoad.Backend.Services.Interfaces.Financial;
+using TruLoad.Backend.Services.Implementations.Financial;
 
 namespace TruLoad.Backend.Controllers.Financial;
 
 /// <summary>
 /// Handles Pesaflow IPN (Instant Payment Notification) webhooks and payment callbacks.
 /// These endpoints are unauthenticated - Pesaflow calls them directly.
-/// Always returns HTTP 200 to prevent Pesaflow retries.
+/// A notification that cannot be processed right now is handed to Hangfire, which retries it, so
+/// eCitizen gets HTTP 200 as soon as the notification is safely held here.
 /// </summary>
 [ApiController]
 public class ECitizenWebhookController : ControllerBase
 {
-    private readonly IECitizenService _eCitizenService;
+    private const int MaxBodyBytes = 64 * 1024;
+
+    private readonly PesaflowWebhookProcessor _processor;
+    private readonly IBackgroundJobClient _jobs;
     private readonly ILogger<ECitizenWebhookController> _logger;
 
     public ECitizenWebhookController(
-        IECitizenService eCitizenService,
+        PesaflowWebhookProcessor processor,
+        IBackgroundJobClient jobs,
         ILogger<ECitizenWebhookController> logger)
     {
-        _eCitizenService = eCitizenService;
+        _processor = processor;
+        _jobs = jobs;
         _logger = logger;
     }
 
     /// <summary>
-    /// Pesaflow IPN webhook endpoint. Receives payment notifications.
-    /// Always returns 200 OK to prevent Pesaflow from retrying.
+    /// Pesaflow IPN webhook endpoint. Receives payment notifications as JSON or as a form.
     /// </summary>
     [HttpPost("api/v1/payments/webhook/ecitizen-pesaflow")]
     [AllowAnonymous]
-    public async Task<IActionResult> HandleWebhook([FromForm] PesaflowIpnPayload payload, CancellationToken ct)
+    [RequestSizeLimit(MaxBodyBytes)]
+    public async Task<IActionResult> HandleWebhook(CancellationToken ct)
     {
+        // Read by hand: model binding accepts one content type only and drops what it cannot parse.
+        string body;
+        if (Request.ContentType?.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            body = QueryString.Create(await Request.ReadFormAsync(ct)).ToString();
+        }
+        else
+        {
+            using var reader = new StreamReader(Request.Body);
+            body = await reader.ReadToEndAsync(ct);
+        }
+        var payload = PesaflowIpnParser.Parse(body);
+
         _logger.LogInformation(
-            "Received Pesaflow IPN: invoice_ref={InvoiceRef} payment_ref={PaymentRef} amount={Amount}",
-            payload.client_invoice_ref, payload.payment_reference, payload.amount_paid);
+            "Received Pesaflow IPN ({ContentType}): invoice_ref={InvoiceRef} bill={BillNo} payment_ref={PaymentRef} amount={Amount}",
+            Request.ContentType, payload.client_invoice_ref, payload.invoice_number, payload.payment_reference, payload.amount_paid);
 
         try
         {
-            var result = await _eCitizenService.ProcessWebhookNotificationAsync(payload, ct);
-
-            _logger.LogInformation("IPN processing result: {Result} for {InvoiceRef}",
-                result, payload.client_invoice_ref);
-
-            // Always return 200 to prevent retries
+            // Not tied to the request: a caller that hangs up must not stop a payment half way.
+            var result = await _processor.ProcessAsync(payload, CancellationToken.None);
             return Ok(new { status = result.ToString(), message = "Webhook processed" });
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error processing Pesaflow IPN for {InvoiceRef}", payload.client_invoice_ref);
-
-            // Still return 200 to prevent retries - log the error internally
-            return Ok(new { status = "Error", message = "Webhook received" });
+            _logger.LogError(ex, "Error processing Pesaflow IPN for {InvoiceRef}; queued for retry", payload.client_invoice_ref);
+            _jobs.Schedule<PesaflowWebhookProcessor>(
+                p => p.ProcessAsync(payload, CancellationToken.None), TimeSpan.FromMinutes(1));
+            return Ok(new { status = "Queued", message = "Webhook received" });
         }
     }
 
@@ -73,7 +88,6 @@ public class ECitizenWebhookController : ControllerBase
         _logger.LogInformation("Pesaflow callback: invoice_ref={InvoiceRef} status={Status}",
             invoice_ref, status);
 
-        var redirectUrl = await _eCitizenService.BuildFallbackResultRedirectAsync(invoice_ref, status, ct);
-        return Redirect(redirectUrl);
+        return Redirect(await _processor.BuildResultRedirectAsync(invoice_ref, status, ct));
     }
 }

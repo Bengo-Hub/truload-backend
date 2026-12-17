@@ -109,9 +109,12 @@ public class IntegrationConfigService : IIntegrationConfigService
                 ? DateTime.UtcNow : existing.CredentialsRotatedAt;
             existing.UpdatedAt = DateTime.UtcNow;
 
-            // Auto-generate URLs
-            existing.WebhookUrl = BuildWebhookUrl(existing.AppBaseUrl, request.ProviderName);
-            existing.CallbackUrl = BuildCallbackUrl(existing.AppBaseUrl, request.ProviderName);
+            // AppBaseUrl is the web app, which can sit on a different host from this API. Saving the
+            // form must not move a working webhook address onto it, so only fill in missing ones.
+            if (IsUnset(existing.WebhookUrl))
+                existing.WebhookUrl = BuildWebhookUrl(existing.AppBaseUrl, request.ProviderName);
+            if (IsUnset(existing.CallbackUrl))
+                existing.CallbackUrl = BuildCallbackUrl(existing.AppBaseUrl, request.ProviderName);
         }
         else
         {
@@ -184,6 +187,10 @@ public class IntegrationConfigService : IIntegrationConfigService
 
         return config?.CallbackUrl ?? BuildCallbackUrl(null, providerName);
     }
+
+    /// <summary>Empty, or still the localhost address the seeder writes.</summary>
+    private static bool IsUnset(string? url) =>
+        string.IsNullOrWhiteSpace(url) || url.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase);
 
     private static string BuildWebhookUrl(string? appBaseUrl, string providerName)
     {

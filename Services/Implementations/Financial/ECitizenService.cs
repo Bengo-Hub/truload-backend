@@ -20,7 +20,7 @@ namespace TruLoad.Backend.Services.Implementations.Financial;
 /// Handles OAuth token management, invoice creation, checkout initiation,
 /// IPN webhook processing, and payment reconciliation.
 /// </summary>
-public class ECitizenService : IECitizenService
+public partial class ECitizenService : IECitizenService
 {
     private const string ProviderName = "ecitizen_pesaflow";
     private const string ServiceId = "235330"; // Pesaflow service ID
@@ -28,7 +28,9 @@ public class ECitizenService : IECitizenService
 
     // Tenant-aware Redis key — each org gets its own cached OAuth token.
     // A single shared key would cause truload-default test tokens to be served to KURA live requests.
-    private string RedisTokenKey => $"ecitizen:oauth:token:{_tenantContext.OrganizationCode.ToLowerInvariant()}";
+    // The test copy of a tenant has its own credentials, so it gets its own token too.
+    private string RedisTokenKey =>
+        $"ecitizen:oauth:token:{(_tenantContext.IsTestMode ? "test:" : "")}{_tenantContext.OrganizationCode.ToLowerInvariant()}";
 
     private readonly HttpClient _httpClient;
     private readonly TruLoadDbContext _context;
@@ -451,7 +453,9 @@ public class ECitizenService : IECitizenService
             PaymentChannel = root.TryGetProperty("payment_channel", out var pc) ? pc.GetString() : null,
             PaymentDate = root.TryGetProperty("payment_date", out var pd) && pd.ValueKind != JsonValueKind.Null
                 ? DateTime.TryParse(pd.GetString(), out var dt) ? dt : null
-                : null
+                : null,
+            ClientInvoiceRef = root.TryGetProperty("client_invoice_ref", out var cr) && cr.ValueKind == JsonValueKind.String
+                ? cr.GetString() : null
         };
     }
 
@@ -597,223 +601,6 @@ public class ECitizenService : IECitizenService
         return string.Equals(computed, tokenHash, StringComparison.Ordinal);
     }
 
-    public async Task<WebhookProcessingResult> ProcessWebhookNotificationAsync(
-        PesaflowIpnPayload payload, CancellationToken ct = default)
-    {
-        _logger.LogInformation(
-            "Processing IPN webhook: invoice_ref={InvoiceRef} payment_ref={PaymentRef} amount={Amount} status={Status}",
-            payload.client_invoice_ref, payload.payment_reference, payload.amount_paid, payload.status);
-
-        // 1. Find the local invoice by our InvoiceNo (sent as client_invoice_ref/bill_ref_number)
-        var invoice = await _context.Invoices
-            .Include(i => i.Receipts)
-            .FirstOrDefaultAsync(i => i.InvoiceNo == payload.client_invoice_ref && i.DeletedAt == null, ct);
-
-        // 2. Log webhook event to PaymentCallback table (audit trail)
-        var callbackRecord = new TruLoad.Backend.Models.Financial.PaymentCallback
-        {
-            InvoiceId = invoice?.Id,
-            CallbackType = "ipn_webhook",
-            PesaflowInvoiceNumber = payload.invoice_number,
-            PaymentReference = payload.payment_reference,
-            Amount = payload.amount_paid,
-            Currency = payload.currency,
-            PaymentDate = DateTime.TryParse(payload.payment_date, out var pd) ? pd : null,
-            RawPayload = JsonSerializer.Serialize(payload),
-            SignatureVerified = null, // Will update after verification
-            Metadata = JsonSerializer.Serialize(new
-            {
-                status = payload.status,
-                payment_channel = payload.payment_channel,
-                last_payment_amount = payload.last_payment_amount,
-                invoice_amount = payload.invoice_amount
-            })
-        };
-        _context.PaymentCallbacks.Add(callbackRecord);
-        await _context.SaveChangesAsync(ct);
-
-        if (invoice == null)
-        {
-            _logger.LogWarning("IPN: Invoice not found for ref {InvoiceRef}", payload.client_invoice_ref);
-            return WebhookProcessingResult.InvoiceNotFound;
-        }
-
-        // 3. Verify token_hash (mandatory - reject webhooks without valid signatures)
-        if (string.IsNullOrEmpty(payload.token_hash))
-        {
-            _logger.LogWarning("IPN: Missing token_hash for invoice {InvoiceRef} - rejecting unsigned webhook",
-                payload.client_invoice_ref);
-            
-            callbackRecord.SignatureVerified = false;
-            await _context.SaveChangesAsync(ct);
-            return WebhookProcessingResult.InvalidSignature;
-        }
-
-        {
-            var credentials = await _integrationConfigService.GetDecryptedCredentialsAsync(ProviderName, ct);
-            var apiKey = credentials.GetValueOrDefault("ApiKey") ?? "";
-            var apiSecret = credentials.GetValueOrDefault("ApiSecret") ?? "";
-
-            // Token hash verification data: invoice_number + amount + secret
-            var verificationData = $"{payload.invoice_number}{payload.amount_paid}{apiSecret}";
-            var isValid = VerifyWebhookToken(payload.token_hash, verificationData, apiKey);
-            
-            callbackRecord.SignatureVerified = isValid;
-            await _context.SaveChangesAsync(ct);
-            
-            if (!isValid)
-            {
-                _logger.LogWarning("IPN: Invalid token_hash for invoice {InvoiceRef}", payload.client_invoice_ref);
-                return WebhookProcessingResult.InvalidSignature;
-            }
-        }
-
-        // 4. Check payment status
-        if (!string.Equals(payload.status, "PAID", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(payload.status, "SUCCESS", StringComparison.OrdinalIgnoreCase))
-        {
-            _logger.LogInformation("IPN: Non-success status {Status} for {InvoiceRef}",
-                payload.status, payload.client_invoice_ref);
-            return WebhookProcessingResult.PaymentFailed;
-        }
-
-        // Resolve the reference recorded on the receipt: gateway M-Pesa/bank ref, else the
-        // Pesaflow/eCitizen invoice number (e.g. AWAPGRVV), so the receipt is never blank.
-        invoice.PesaflowInvoiceNumber ??= payload.invoice_number;
-        var effectiveReference = FirstNonBlank(
-            payload.payment_reference, payload.invoice_number, invoice.PesaflowInvoiceNumber);
-
-        // 5. Idempotency check: existing receipt with same transaction reference
-        if (!string.IsNullOrEmpty(effectiveReference))
-        {
-            var existingReceipt = await _context.Receipts
-                .AnyAsync(r => r.TransactionReference == effectiveReference && r.DeletedAt == null, ct);
-
-            if (existingReceipt)
-            {
-                _logger.LogInformation("IPN: Already processed reference {PaymentRef}",
-                    effectiveReference);
-                return WebhookProcessingResult.AlreadyProcessed;
-            }
-        }
-
-        // 6. Record payment via ReceiptService
-        var paymentRequest = new RecordPaymentRequest
-        {
-            AmountPaid = payload.amount_paid,
-            Currency = payload.currency ?? invoice.Currency,
-            PaymentMethod = "pesaflow",
-            TransactionReference = effectiveReference,
-            IdempotencyKey = Guid.NewGuid() // Pesaflow doesn't send our idempotency key back
-        };
-
-        await _receiptService.RecordPaymentAsync(invoice.Id, paymentRequest, Guid.Empty, ct);
-
-        // 7. Update the receipt with PaymentChannel (ReceiptService doesn't know about channels)
-        if (!string.IsNullOrEmpty(payload.payment_channel) && !string.IsNullOrEmpty(effectiveReference))
-        {
-            var receipt = await _context.Receipts
-                .Where(r => r.TransactionReference == effectiveReference && r.DeletedAt == null)
-                .FirstOrDefaultAsync(ct);
-
-            if (receipt != null)
-            {
-                receipt.PaymentChannel = payload.payment_channel;
-                await _context.SaveChangesAsync(ct);
-            }
-        }
-
-        // 8. Update invoice with Pesaflow references
-        invoice.PesaflowPaymentReference = effectiveReference;
-        invoice.UpdatedAt = DateTime.UtcNow;
-
-        // Update invoice status if fully paid
-        var totalPaid = invoice.Receipts?.Where(r => r.DeletedAt == null).Sum(r => r.AmountPaid) ?? 0;
-        totalPaid += payload.amount_paid; // Include current payment
-        if (totalPaid >= invoice.AmountDue)
-        {
-            invoice.Status = "paid";
-        }
-
-        await _context.SaveChangesAsync(ct);
-
-        _logger.LogInformation(
-            "IPN: Payment recorded for invoice {InvoiceNo}: {Amount} {Currency} via {Channel}",
-            invoice.InvoiceNo, payload.amount_paid, payload.currency, payload.payment_channel);
-
-        return WebhookProcessingResult.Success;
-    }
-
-    public async Task<int> ReconcileUnpaidInvoicesAsync(CancellationToken ct = default)
-    {
-        var unpaidInvoices = await _context.Invoices
-            .Where(i => i.Status == "pending" && i.DeletedAt == null && i.PesaflowInvoiceNumber != null)
-            .ToListAsync(ct);
-
-        var reconciled = 0;
-
-        foreach (var invoice in unpaidInvoices)
-        {
-            try
-            {
-                var status = await QueryPaymentStatusForAnyReferenceAsync(invoice, null, ct);
-
-                if (IsPaymentConfirmed(status))
-                {
-                    var confirmedStatus = status!;
-                    // Check if receipt already exists
-                    var hasReceipt = await _context.Receipts
-                        .AnyAsync(r => r.InvoiceId == invoice.Id && r.DeletedAt == null, ct);
-
-                    if (!hasReceipt && confirmedStatus.AmountPaid > 0)
-                    {
-                        var effectiveReference = ResolveEffectiveReference(invoice, confirmedStatus, null);
-                        var paymentRequest = new RecordPaymentRequest
-                        {
-                            AmountPaid = confirmedStatus.AmountPaid,
-                            Currency = invoice.Currency,
-                            PaymentMethod = "pesaflow",
-                            TransactionReference = effectiveReference,
-                            IdempotencyKey = Guid.NewGuid()
-                        };
-
-                        await _receiptService.RecordPaymentAsync(invoice.Id, paymentRequest, Guid.Empty, ct);
-
-                        // Update PaymentChannel on the created receipt
-                        if (!string.IsNullOrEmpty(confirmedStatus.PaymentChannel) && !string.IsNullOrEmpty(effectiveReference))
-                        {
-                            var receipt = await _context.Receipts
-                                .Where(r => r.TransactionReference == effectiveReference && r.DeletedAt == null)
-                                .FirstOrDefaultAsync(ct);
-
-                            if (receipt != null)
-                            {
-                                receipt.PaymentChannel = confirmedStatus.PaymentChannel;
-                                await _context.SaveChangesAsync(ct);
-                            }
-                        }
-
-                        invoice.PesaflowPaymentReference = effectiveReference;
-                        invoice.Status = "paid";
-                        invoice.UpdatedAt = DateTime.UtcNow;
-                        await _context.SaveChangesAsync(ct);
-
-                        reconciled++;
-                        _logger.LogInformation("Reconciled invoice {InvoiceNo}: {Amount} paid",
-                            invoice.InvoiceNo, confirmedStatus.AmountPaid);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to reconcile invoice {InvoiceNo}", invoice.InvoiceNo);
-            }
-        }
-
-        _logger.LogInformation("Reconciliation complete: {Count} invoices reconciled", reconciled);
-        return reconciled;
-    }
-
     public async Task<bool> ReconcileInvoiceAsync(Guid invoiceId, string? transactionReference, decimal? amountPaid, string? alternateReference = null, string? notes = null, CancellationToken ct = default)
     {
         var invoice = await _context.Invoices
@@ -896,7 +683,8 @@ public class ECitizenService : IECitizenService
                         // Preserve the alternate ref and notes on the receipt for audit trail
                         AlternateReference = useAlternateRef ? alternateReference : null,
                         Notes = notes,
-                        IdempotencyKey = Guid.NewGuid()
+                        // Shared with the payment notifications, so the two cannot both record it.
+                        IdempotencyKey = (await NextReceiptKeyAsync(invoice.Id, ct)).Key
                     };
 
                     await _receiptService.RecordPaymentAsync(invoice.Id, paymentRequest, Guid.Empty, ct);

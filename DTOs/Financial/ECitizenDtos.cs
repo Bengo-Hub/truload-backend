@@ -55,11 +55,14 @@ public class PesaflowPaymentStatusResponse
     public string? PaymentReference { get; set; }
     public string? PaymentChannel { get; set; }
     public DateTime? PaymentDate { get; set; }
+    /// <summary>Our invoice number, as eCitizen holds it for the bill.</summary>
+    public string? ClientInvoiceRef { get; set; }
 }
 
 /// <summary>
 /// Pesaflow IPN (Instant Payment Notification) webhook payload.
-/// Field names match the Pesaflow API specification.
+/// Field names match the Pesaflow API specification. Amounts stay as sent, because the signature
+/// is computed over their text; use <see cref="AmountPaid"/> for the value.
 /// </summary>
 public class PesaflowIpnPayload
 {
@@ -67,13 +70,22 @@ public class PesaflowIpnPayload
     public string? client_invoice_ref { get; set; }
     public string? payment_reference { get; set; }
     public string? currency { get; set; }
-    public decimal amount_paid { get; set; }
-    public decimal invoice_amount { get; set; }
+    public string? amount_paid { get; set; }
+    public string? invoice_amount { get; set; }
     public string? status { get; set; }
     public string? invoice_number { get; set; }
     public string? payment_date { get; set; }
     public string? token_hash { get; set; }
-    public decimal last_payment_amount { get; set; }
+    public string? last_payment_amount { get; set; }
+
+    /// <summary>The request body exactly as received.</summary>
+    public string? RawBody { get; set; }
+
+    [global::System.Text.Json.Serialization.JsonIgnore]
+    [Newtonsoft.Json.JsonIgnore]
+    public decimal? AmountPaid =>
+        decimal.TryParse(amount_paid, global::System.Globalization.NumberStyles.Number,
+            global::System.Globalization.CultureInfo.InvariantCulture, out var amount) ? amount : null;
 }
 
 // ===== Integration Config DTOs =====

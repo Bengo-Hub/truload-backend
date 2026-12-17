@@ -647,6 +647,7 @@ builder.Services.AddHangfireServer(options =>
 
 // Register background job services
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.PesaflowInvoiceSyncJob>();
+builder.Services.AddScoped<TruLoad.Backend.Services.Implementations.Financial.PesaflowWebhookProcessor>();
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.StaleWeighingNotificationJob>();
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.PortalDailySummaryJob>();
 builder.Services.AddScoped<TruLoad.Backend.Services.BackgroundJobs.PortalAnomalyAlertJob>();

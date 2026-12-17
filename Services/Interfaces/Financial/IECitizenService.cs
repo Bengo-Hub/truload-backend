@@ -15,7 +15,13 @@ public interface IECitizenService
     Task<PesaflowPaymentStatusResponse?> QueryPaymentStatusAsync(string invoiceRefNo, CancellationToken ct = default);
     string ComputeSecureHash(string dataString, string apiKey);
     bool VerifyWebhookToken(string tokenHash, string expectedData, string apiKey);
-    Task<WebhookProcessingResult> ProcessWebhookNotificationAsync(PesaflowIpnPayload payload, CancellationToken ct = default);
+
+    /// <summary>
+    /// Stores a payment notification and records the payment once it is proven: by the signature, or
+    /// by eCitizen's own status answer. <paramref name="invoiceId"/> is the matching invoice in this
+    /// scope's database, null when there is none (see PesaflowWebhookProcessor). Safe to repeat.
+    /// </summary>
+    Task<WebhookProcessingResult> ProcessWebhookNotificationAsync(Guid? invoiceId, PesaflowIpnPayload payload, CancellationToken ct = default);
     Task<int> ReconcileUnpaidInvoicesAsync(CancellationToken ct = default);
     Task<bool> ReconcileInvoiceAsync(Guid invoiceId, string? transactionReference, decimal? amountPaid, string? alternateReference = null, string? notes = null, CancellationToken ct = default);
 
