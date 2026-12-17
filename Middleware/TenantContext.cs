@@ -30,6 +30,18 @@ public interface ITenantContext
     bool CanAccessAllStations { get; }
 
     /// <summary>
+    /// The stations a signed-in user without <see cref="CanAccessAllStations"/> may see: their
+    /// primary station plus their assigned stations (user_stations). Empty for everyone else,
+    /// including background jobs and unauthenticated requests.
+    /// </summary>
+    IReadOnlyList<Guid> AccessibleStationIds { get; }
+
+    /// <summary>
+    /// True when reads are limited to <see cref="AccessibleStationIds"/>.
+    /// </summary>
+    bool IsStationRestricted { get; }
+
+    /// <summary>
     /// Organization code for the current tenant (e.g., "KENHA", "KURA").
     /// </summary>
     string OrganizationCode { get; }
@@ -55,6 +67,8 @@ public class TenantContext : ITenantContext
     public Guid OrganizationId { get; set; }
     public Guid? StationId { get; set; }
     public bool CanAccessAllStations { get; set; }
+    public IReadOnlyList<Guid> AccessibleStationIds { get; set; } = Array.Empty<Guid>();
+    public bool IsStationRestricted => !CanAccessAllStations && AccessibleStationIds.Count > 0;
     public string OrganizationCode { get; set; } = string.Empty;
     public bool IsExplicitTenant { get; set; }
     public bool IsTestMode { get; set; }
@@ -117,17 +131,20 @@ public class TenantContextMiddleware
         var dbContext = innerScope.ServiceProvider.GetRequiredService<TruLoadDbContext>();
 
         await ResolveTenantAsync(context, tenantContext, dbContext);
+        await ResolveStationsAsync(context, tenantContext, scopeFactory);
 
         _logger.LogDebug(
             "Tenant context resolved: OrgId={OrgId}, OrgCode={OrgCode}, StationId={StationId}, Explicit={IsExplicit}",
             tenantContext.OrganizationId, tenantContext.OrganizationCode, tenantContext.StationId, tenantContext.IsExplicitTenant);
 
-        // Enforce cross-station access: authenticated users can only access their own station
-        // unless they have a privileged role (Superuser, System Admin)
-        if (!await IsStationAccessAllowed(context, tenantContext, scopeFactory))
+        // Enforce cross-station access: users can only work at their primary or assigned stations
+        // unless they may work at every station (HQ, Superuser, System Admin).
+        if (tenantContext.IsStationRestricted
+            && tenantContext.StationId.HasValue
+            && !tenantContext.AccessibleStationIds.Contains(tenantContext.StationId.Value))
         {
             _logger.LogWarning(
-                "Cross-station access denied: User station claim does not match requested StationId={StationId}",
+                "Cross-station access denied: user is not assigned to requested StationId={StationId}",
                 tenantContext.StationId);
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             context.Response.ContentType = "application/json";
@@ -139,67 +156,55 @@ public class TenantContextMiddleware
     }
 
     /// <summary>
-    /// Checks if the authenticated user is allowed to access the resolved station.
-    /// Returns true if: unauthenticated, no station in context, user has no station claim,
-    /// stations match, or user has Superuser/System Admin role.
+    /// Validates the working station and loads the stations the user may see. Runs in a scope
+    /// bound to the resolved tenant, so a tenant with its own database (KURA on kuraweigh) is
+    /// checked against its own stations. Checking them against the shared database cleared the
+    /// station on every KURA request, which left its users unrestricted.
     /// </summary>
-    private async Task<bool> IsStationAccessAllowed(HttpContext context, TenantContext tenantContext, IServiceScopeFactory scopeFactory)
+    private async Task ResolveStationsAsync(HttpContext context, TenantContext tenantContext, IServiceScopeFactory scopeFactory)
     {
-        var allowed = IsStationAccessAllowedByClaims(context, tenantContext);
-        if (allowed != null) return allowed.Value;
-
-        // Not the user's primary station and not an HQ or privileged user: allowed when the
-        // station is one of the user's assigned stations (user_stations). The lookup uses a
-        // scope bound to the resolved tenant so it reads that tenant's database (kuraweigh for KURA).
-        var userIdValue = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? context.User.FindFirst("sub")?.Value;
-        if (!Guid.TryParse(userIdValue, out var userId))
-            return false;
+        var user = context.User;
+        var restrictable = user.Identity?.IsAuthenticated == true && !tenantContext.CanAccessAllStations;
+        if (!restrictable && !tenantContext.StationId.HasValue)
+            return;
 
         await using var scope = scopeFactory.CreateAsyncScope();
         var scoped = scope.ServiceProvider.GetRequiredService<TenantContext>();
         scoped.OrganizationCode = tenantContext.OrganizationCode;
         scoped.IsTestMode = tenantContext.IsTestMode;
         var db = scope.ServiceProvider.GetRequiredService<TruLoadDbContext>();
-        var stationId = tenantContext.StationId!.Value;
-        return await db.UserStations.AsNoTracking().AnyAsync(us => us.UserId == userId && us.StationId == stationId, context.RequestAborted);
-    }
 
-    /// <summary>
-    /// The claim based part of the station check: true when allowed, false never (the caller then
-    /// checks assigned stations), null when the assigned stations decide.
-    /// </summary>
-    private static bool? IsStationAccessAllowedByClaims(HttpContext context, TenantContext tenantContext)
-    {
-        // No enforcement needed if user isn't authenticated or no station was resolved
-        if (!context.User.Identity?.IsAuthenticated ?? true)
-            return true;
+        var orgId = tenantContext.OrganizationId;
+        if (tenantContext.StationId.HasValue && orgId != Guid.Empty)
+        {
+            var stationId = tenantContext.StationId.Value;
+            var belongsToOrg = await db.Stations.AsNoTracking()
+                .AnyAsync(s => s.Id == stationId && s.OrganizationId == orgId && s.IsActive, context.RequestAborted);
+            if (!belongsToOrg)
+            {
+                _logger.LogWarning(
+                    "Station {StationId} does not belong to Organization {OrgId}, clearing station", stationId, orgId);
+                tenantContext.StationId = null;
+            }
+        }
 
-        if (!tenantContext.StationId.HasValue)
-            return true;
+        if (!restrictable)
+            return;
 
-        // Only enforce when station was explicitly requested via header (not from JWT fallback)
-        if (!tenantContext.IsExplicitTenant)
-            return true;
+        var ids = new List<Guid>();
+        if (Guid.TryParse((user.FindFirst("station_id") ?? user.FindFirst("outlet_id"))?.Value, out var primaryId))
+            ids.Add(primaryId);
 
-        // Get user's station from JWT claim
-        var userStationClaim = context.User.FindFirst("station_id");
-        if (userStationClaim == null || !Guid.TryParse(userStationClaim.Value, out var userStationId))
-            return true; // No station claim → don't enforce
+        var userIdValue = user.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? user.FindFirst("sub")?.Value;
+        if (Guid.TryParse(userIdValue, out var userId))
+        {
+            ids.AddRange(await db.UserStations.AsNoTracking()
+                .Where(us => us.UserId == userId)
+                .Select(us => us.StationId)
+                .ToListAsync(context.RequestAborted));
+        }
 
-        // Station matches → allowed
-        if (userStationId == tenantContext.StationId.Value)
-            return true;
-
-        // HQ users can access any station (drill-down)
-        if (context.User.FindFirst("is_hq_user")?.Value == "true")
-            return true;
-
-        // Privileged roles can access any station
-        var roles = context.User.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
-        if (roles.Contains("Superuser") || roles.Contains("System Admin"))
-            return true;
-
-        return null;
+        tenantContext.AccessibleStationIds = ids.Distinct().ToArray();
     }
 
     private bool ShouldSkipTenantResolution(HttpContext context)
@@ -418,22 +423,6 @@ public class TenantContextMiddleware
             }
         }
 
-        // Validate station belongs to organization (if both specified)
-        if (orgId.HasValue && stationId.HasValue)
-        {
-            var stationBelongsToOrg = await dbContext.Stations
-                .AsNoTracking()
-                .AnyAsync(s => s.Id == stationId && s.OrganizationId == orgId && s.IsActive);
-
-            if (!stationBelongsToOrg)
-            {
-                _logger.LogWarning(
-                    "Station {StationId} does not belong to Organization {OrgId}, clearing station",
-                    stationId, orgId);
-                stationId = null;
-            }
-        }
-
         // Populate tenant context
         tenantContext.OrganizationId = orgId ?? Guid.Empty;
         tenantContext.StationId = stationId;
@@ -444,7 +433,9 @@ public class TenantContextMiddleware
         tenantContext.CanAccessAllStations = user.Identity?.IsAuthenticated == true
             && (user.FindFirst("is_hq_user")?.Value == "true"
                 || user.IsInRole("Superuser")
-                || user.IsInRole("System Admin"));
+                || user.IsInRole("System Admin")
+                // The TruConnect service account posts weighings for every station of the tenant.
+                || user.IsInRole("Middleware Service"));
     }
 }
 

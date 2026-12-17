@@ -119,10 +119,9 @@ public class WeighingReportGenerator : BaseReportGenerator
     // Structured custom-report-builder column catalogs for the remaining report types.
     // Each Key MUST match the literal header text built in that report's generation method
     // (see BaseReportGenerator.ApplyColumnSelection - matches by header string). Columns whose
-    // header text is currency-dependent (e.g. $"Fee ({currency})") are deliberately NOT included
-    // here - the catalog is built once, synchronously, with no tenant DB access, so the runtime
-    // currency isn't known yet; those columns stay always-included rather than offering a toggle
-    // that could silently fail to match a KES tenant's actual "Fee (KES)" header text.
+    // header carries the tenant's currency (e.g. $"Fee ({currency})") are listed without it
+    // ("Fee"): the catalog is built with no tenant DB access, and ApplyColumnSelection matches
+    // the key to whichever currency the report uses.
     // =====================================================================
 
     private static readonly List<ReportColumnDefinition> DailySummaryColumns =
@@ -135,7 +134,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Axle Overloads", Label = "Axle Overloads" },
         new() { Key = "Compliance %", Label = "Compliance %" },
         new() { Key = "Total Overload (kg)", Label = "Total Overload (kg)" },
-        new() { Key = "Avg GVW (kg)", Label = "Average GVW (kg)" }
+        new() { Key = "Avg GVW (kg)", Label = "Average GVW (kg)" },
+        new() { Key = "Total Fees", Label = "Total Fees" }
     ];
 
     private static readonly List<ReportColumnDefinition> WeighbridgeRegisterColumns =
@@ -156,7 +156,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Overload (kg)", Label = "Overload (kg)" },
         new() { Key = "Status", Label = "Status" },
         new() { Key = "Type", Label = "Weighing Type" },
-        new() { Key = "Reweigh #", Label = "Reweigh Cycle #" }
+        new() { Key = "Reweigh #", Label = "Reweigh Cycle #" },
+        new() { Key = "Fee", Label = "Fee" }
     ];
 
     private static readonly List<ReportColumnDefinition> ComplianceTrendColumns =
@@ -202,7 +203,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Total Overload (kg)", Label = "Total Overload (kg)" },
         new() { Key = "Avg GVW (kg)", Label = "Average GVW (kg)" },
         new() { Key = "Max Overload (kg)", Label = "Max Overload (kg)" },
-        new() { Key = "Reweighs", Label = "Reweighs" }
+        new() { Key = "Reweighs", Label = "Reweighs" },
+        new() { Key = "Fees", Label = "Fees" }
     ];
 
     private static readonly List<ReportColumnDefinition> TransporterStatementColumns =
@@ -217,7 +219,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Compliance %", Label = "Compliance %" },
         new() { Key = "Total Overload (kg)", Label = "Total Overload (kg)" },
         new() { Key = "Avg Overload (kg)", Label = "Average Overload (kg)" },
-        new() { Key = "Sent to Yard", Label = "Sent to Yard" }
+        new() { Key = "Sent to Yard", Label = "Sent to Yard" },
+        new() { Key = "Fees", Label = "Fees" }
     ];
 
     private static readonly List<ReportColumnDefinition> OverloadedVehiclesColumns =
@@ -237,7 +240,8 @@ public class WeighingReportGenerator : BaseReportGenerator
         new() { Key = "Overload (kg)", Label = "Overload (kg)" },
         new() { Key = "Overload %", Label = "Overload %" },
         new() { Key = "Status", Label = "Status" },
-        new() { Key = "Yard", Label = "Sent to Yard" }
+        new() { Key = "Yard", Label = "Sent to Yard" },
+        new() { Key = "Fee", Label = "Fee" }
     ];
 
     private static readonly List<ReportColumnDefinition> ReweighStatementColumns =

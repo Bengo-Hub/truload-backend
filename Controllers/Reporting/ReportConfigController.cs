@@ -61,12 +61,14 @@ public class ReportConfigController : ControllerBase
     [HasPermission("analytics.read")]
     public async Task<ActionResult<SavedReportConfigDto>> Create([FromBody] SaveReportConfigRequest request, CancellationToken ct)
     {
+        if (Validate(request) is { } error) return BadRequest(new { message = error });
+
         var userId = ResolveUserId();
 
         var entity = new SavedReportConfig
         {
             OrganizationId = _tenantContext.OrganizationId,
-            Name = request.Name,
+            Name = request.Name.Trim(),
             Module = request.Module,
             ReportType = request.ReportType,
             ColumnsJson = JsonSerializer.Serialize(request.Columns ?? []),
@@ -93,8 +95,9 @@ public class ReportConfigController : ControllerBase
     {
         var entity = await _db.SavedReportConfigs.FirstOrDefaultAsync(c => c.Id == id && c.DeletedAt == null, ct);
         if (entity == null) return NotFound();
+        if (Validate(request) is { } error) return BadRequest(new { message = error });
 
-        entity.Name = request.Name;
+        entity.Name = request.Name.Trim();
         entity.ColumnsJson = JsonSerializer.Serialize(request.Columns ?? []);
         entity.ChartType = request.ChartType;
         entity.FiltersJson = request.FiltersJson;
@@ -126,6 +129,15 @@ public class ReportConfigController : ControllerBase
             .ToListAsync(ct);
         foreach (var d in existingDefaults)
             d.IsDefault = false;
+    }
+
+    private static string? Validate(SaveReportConfigRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name)) return "Enter a name for the layout.";
+        if (request.Name.Trim().Length > 150) return "The layout name can be at most 150 characters.";
+        if (string.IsNullOrWhiteSpace(request.Module) || string.IsNullOrWhiteSpace(request.ReportType))
+            return "Choose a report for the layout.";
+        return null;
     }
 
     private Guid ResolveUserId()

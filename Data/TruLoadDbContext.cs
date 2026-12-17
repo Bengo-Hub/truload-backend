@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging;
 using TruLoad.Backend.Middleware;
@@ -402,6 +403,19 @@ public class TruLoadDbContext : IdentityDbContext<ApplicationUser, ApplicationRo
         }
     }
 
+    /// <summary>
+    /// Records that carry a station but are not owned by it: they belong to a person or to a vehicle
+    /// that may turn up anywhere, so a station limit must not hide them.
+    /// </summary>
+    private static readonly HashSet<Type> OrganisationWideTypes =
+    [
+        typeof(UserNotification),
+        typeof(PushSubscription),
+        typeof(SavedReportConfig),
+        typeof(PersonSignature),
+        typeof(Permit)
+    ];
+
     private void ApplyFilter<T>(ModelBuilder modelBuilder) where T : class, ITenantAware
     {
         if (typeof(T) == typeof(Station))
@@ -410,54 +424,115 @@ public class TruLoadDbContext : IdentityDbContext<ApplicationUser, ApplicationRo
             modelBuilder.Entity<T>().HasQueryFilter(e =>
                 _tenantContext.OrganizationId == Guid.Empty || e.OrganizationId == _tenantContext.OrganizationId);
         }
+        else if (OrganisationWideTypes.Contains(typeof(T)))
+        {
+            modelBuilder.Entity<T>().HasQueryFilter(e =>
+                _tenantContext.OrganizationId == Guid.Empty || e.OrganizationId == _tenantContext.OrganizationId);
+        }
         else
         {
-            // Platform owners bypass all tenant filtering; regular users filtered by org + optional station.
+            // Platform owners bypass all tenant filtering; everyone else is filtered by org.
             // Users who may work at every station (HQ, Superuser, System Admin) are never narrowed to
             // their working station: it only decides where new records go (14 Dec 2026 field fix).
+            // Everyone else sees their primary and assigned stations, whichever one they work at now.
             modelBuilder.Entity<T>().HasQueryFilter(e =>
                 _tenantContext.OrganizationId == Guid.Empty ||
                 (e.OrganizationId == _tenantContext.OrganizationId &&
-                 (!_tenantContext.StationId.HasValue || _tenantContext.CanAccessAllStations
-                  || e.StationId == null || e.StationId == _tenantContext.StationId)));
+                 (!_tenantContext.IsStationRestricted
+                  || e.StationId == null || _tenantContext.AccessibleStationIds.Contains(e.StationId.Value))));
         }
     }
 
     public override int SaveChanges()
     {
-        ApplyTenantMetadata();
+        // The lookups run synchronously here, so the task is already complete.
+        ApplyTenantMetadataAsync(q => Task.FromResult(q.FirstOrDefault())).GetAwaiter().GetResult();
         return base.SaveChanges();
     }
 
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
-        ApplyTenantMetadata();
-        return base.SaveChangesAsync(cancellationToken);
+        await ApplyTenantMetadataAsync(q => q.FirstOrDefaultAsync(cancellationToken));
+        return await base.SaveChangesAsync(cancellationToken);
     }
 
-    private void ApplyTenantMetadata()
+    private async Task ApplyTenantMetadataAsync(Func<IQueryable<Guid?>, Task<Guid?>> first)
     {
-        var entries = ChangeTracker.Entries<TenantAwareEntity>()
-            .Where(e => e.State == EntityState.Added || e.State == EntityState.Modified);
+        var added = ChangeTracker.Entries<TenantAwareEntity>()
+            .Where(e => e.State == EntityState.Added)
+            .ToList();
+        var lookups = new Dictionary<(Type, Guid), Guid?>();
 
-        foreach (var entry in entries)
+        foreach (var entry in added)
         {
-            if (entry.State == EntityState.Added)
-            {
-                // Auto-populate OrganizationId if not set
-                if (entry.Entity.OrganizationId == Guid.Empty)
-                {
-                    entry.Entity.OrganizationId = _tenantContext.OrganizationId;
-                }
+            // Auto-populate OrganizationId if not set
+            if (entry.Entity.OrganizationId == Guid.Empty)
+                entry.Entity.OrganizationId = _tenantContext.OrganizationId;
 
-                // Auto-populate StationId if available in context and not explicitly set
-                // Only populate if the entity specifically has a nullable StationId or it's empty
-                if ((entry.Entity.StationId == null || entry.Entity.StationId == Guid.Empty) && _tenantContext.StationId.HasValue)
-                {
-                    entry.Entity.StationId = _tenantContext.StationId;
-                }
-            }
+            if (entry.Entity.StationId != null && entry.Entity.StationId != Guid.Empty)
+                continue;
+
+            // A record made for a weighing, case, prosecution or invoice belongs to that record's
+            // station. An admin working at another station would otherwise stamp their own and hide
+            // it from the officers who need it. Anything else goes to the working station.
+            var stationId = await ParentStationAsync(entry, lookups, first) ?? _tenantContext.StationId;
+            if (stationId.HasValue)
+                entry.Entity.StationId = stationId;
         }
     }
 
+    private static readonly (string Property, Type Parent)[] StationParents =
+    [
+        ("WeighingId", typeof(WeighingTransaction)),
+        ("WeighingTransactionId", typeof(WeighingTransaction)),
+        ("CaseRegisterId", typeof(CaseRegister)),
+        ("ProsecutionCaseId", typeof(ProsecutionCase)),
+        ("InvoiceId", typeof(Invoice))
+    ];
+
+    private async Task<Guid?> ParentStationAsync(
+        EntityEntry<TenantAwareEntity> entry,
+        Dictionary<(Type, Guid), Guid?> lookups,
+        Func<IQueryable<Guid?>, Task<Guid?>> first)
+    {
+        foreach (var (property, parent) in StationParents)
+        {
+            if (entry.Metadata.FindProperty(property) == null
+                || entry.Property(property).CurrentValue is not Guid parentId
+                || parentId == Guid.Empty)
+                continue;
+
+            if (!lookups.TryGetValue((parent, parentId), out var stationId))
+            {
+                // A parent saved in the same call is not in the database yet.
+                stationId = ChangeTracker.Entries<TenantAwareEntity>()
+                        .FirstOrDefault(e => e.Entity.GetType() == parent && e.Entity.Id == parentId)?.Entity.StationId
+                    ?? await first(StationOf(parent, parentId));
+                lookups[(parent, parentId)] = stationId;
+            }
+
+            if (stationId.HasValue && stationId != Guid.Empty)
+                return stationId;
+        }
+
+        return null;
+    }
+
+    // IgnoreQueryFilters: the parent is known by its id and may sit outside the caller's scope.
+    private IQueryable<Guid?> StationOf(Type parent, Guid id)
+    {
+        if (parent == typeof(WeighingTransaction))
+            return WeighingTransactions.IgnoreQueryFilters().Where(w => w.Id == id).Select(w => w.StationId);
+        if (parent == typeof(CaseRegister))
+            return CaseRegisters.IgnoreQueryFilters().Where(c => c.Id == id)
+                .Select(c => c.StationId ?? WeighingTransactions.IgnoreQueryFilters()
+                    .Where(w => w.Id == c.WeighingId).Select(w => w.StationId).FirstOrDefault());
+        if (parent == typeof(ProsecutionCase))
+            return ProsecutionCases.IgnoreQueryFilters().Where(p => p.Id == id)
+                .Select(p => p.StationId ?? WeighingTransactions.IgnoreQueryFilters()
+                    .Where(w => w.Id == p.WeighingId).Select(w => w.StationId).FirstOrDefault());
+        return Invoices.IgnoreQueryFilters().Where(i => i.Id == id)
+            .Select(i => i.StationId ?? WeighingTransactions.IgnoreQueryFilters()
+                .Where(w => w.Id == i.WeighingId).Select(w => w.StationId).FirstOrDefault());
+    }
 }

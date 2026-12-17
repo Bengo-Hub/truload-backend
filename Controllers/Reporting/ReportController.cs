@@ -193,7 +193,7 @@ public class ReportController : ControllerBase
     public async Task<ActionResult<ReportCatalogResponse>> GetCatalog([FromQuery] string? module = null)
     {
         var orgId = _tenantContext.OrganizationId;
-        var cacheKey = $"report_catalog_{orgId}_{module ?? "all"}";
+        var cacheKey = $"report_catalog_v2_{orgId}_{module ?? "all"}";
 
         // Resolved fresh on every request, cache hit or miss - both the 5a role gating below and
         // vertical gating (see ApplyReportVerticalGating) need a live, per-caller-safe view; a

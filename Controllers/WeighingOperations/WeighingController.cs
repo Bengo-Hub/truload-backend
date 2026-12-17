@@ -1245,7 +1245,7 @@ public class WeighingController : ControllerBase
 
             // Tenant and database in the key: an HQ user has no station, so without them one
             // tenant's cached chart could be served to another.
-            var cacheKey = $"dashboard:overload-dist:{_tenantContext.OrganizationCode}:{_tenantContext.OrganizationId}:{(_tenantContext.IsTestMode ? "test" : "live")}:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}";
+            var cacheKey = $"dashboard:overload-dist:{_tenantContext.OrganizationCode}:{_tenantContext.OrganizationId}:{(_tenantContext.IsTestMode ? "test" : "live")}:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}:{string.Join("+", _tenantContext.AccessibleStationIds.Order())}";
             var cached = await _cacheService.GetStringAsync(cacheKey, ct);
             if (cached != null)
                 return Ok(JsonSerializer.Deserialize<List<OverloadDistributionDto>>(cached));
@@ -1313,7 +1313,7 @@ public class WeighingController : ControllerBase
             var effectiveStationId = (stationId == null && isHqOrAdmin) ? null : (stationId ?? _tenantContext.StationId);
             var (from, to) = WeighingQueryHelpers.ResolveEatDayRange(dateFrom, dateTo);
 
-            var cacheKey = $"dashboard:vehicle-dist:{_tenantContext.OrganizationCode}:{_tenantContext.OrganizationId}:{(_tenantContext.IsTestMode ? "test" : "live")}:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}";
+            var cacheKey = $"dashboard:vehicle-dist:{_tenantContext.OrganizationCode}:{_tenantContext.OrganizationId}:{(_tenantContext.IsTestMode ? "test" : "live")}:{from:yyyyMMddHHmm}:{to:yyyyMMddHHmm}:{effectiveStationId}:{string.Join("+", _tenantContext.AccessibleStationIds.Order())}";
             var cached = await _cacheService.GetStringAsync(cacheKey, ct);
             if (cached != null)
                 return Ok(JsonSerializer.Deserialize<List<object>>(cached));

@@ -43,7 +43,16 @@ public abstract class BaseReportGenerator : IModuleReportGenerator
     protected static string EscapeCsvField(string field)
     {
         if (string.IsNullOrEmpty(field)) return "";
-        if (field.Contains(',') || field.Contains('"') || field.Contains('\n'))
+
+        // Names and notes are typed by users. A cell starting with one of these runs as a formula
+        // when the file is opened in Excel, so it is kept as text. Numbers and phone numbers
+        // (-250, +254...) and the "-" placeholder stay as they are.
+        if (field[0] is '=' or '@' or '\t'
+            || (field[0] is '+' or '-' && field.Length > 1
+                && !decimal.TryParse(field.TrimEnd('%'), NumberStyles.Number, CultureInfo.InvariantCulture, out _)))
+            field = "'" + field;
+
+        if (field.Contains(',') || field.Contains('"') || field.Contains('\n') || field.Contains('\r'))
             return $"\"{field.Replace("\"", "\"\"")}\"";
         return field;
     }
@@ -458,7 +467,7 @@ public abstract class BaseReportGenerator : IModuleReportGenerator
             return (headers, rowList);
 
         var indices = selectedKeys
-            .Select(key => Array.FindIndex(headers, h => string.Equals(h, key, StringComparison.OrdinalIgnoreCase)))
+            .Select(key => FindColumn(headers, key))
             .Where(i => i >= 0)
             .Distinct()
             .ToList();
@@ -472,6 +481,21 @@ public abstract class BaseReportGenerator : IModuleReportGenerator
             .ToList();
 
         return (newHeaders, newRows);
+    }
+
+    /// <summary>
+    /// The column whose header is <paramref name="key"/>, or is the key followed by a currency
+    /// code: "Fee" finds "Fee (KES)". Units such as "(kg)" are not currency codes.
+    /// </summary>
+    private static int FindColumn(string[] headers, string key)
+    {
+        var exact = Array.FindIndex(headers, h => string.Equals(h, key, StringComparison.OrdinalIgnoreCase));
+        return exact >= 0
+            ? exact
+            : Array.FindIndex(headers, h =>
+                h.Length == key.Length + 6
+                && h.StartsWith(key, StringComparison.OrdinalIgnoreCase)
+                && h[key.Length..] is [' ', '(', >= 'A' and <= 'Z', >= 'A' and <= 'Z', >= 'A' and <= 'Z', ')']);
     }
 
     /// <summary>

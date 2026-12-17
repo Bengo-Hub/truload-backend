@@ -350,7 +350,9 @@ public class InvoiceService : IInvoiceService
     {
         var invoices = _context.Invoices.Where(i => i.DeletedAt == null);
         if (stationId.HasValue)
-            invoices = invoices.Where(i => i.StationId == stationId.Value);
+            // Older invoices were saved without a station; their weighing has it.
+            invoices = invoices.Where(i => i.StationId == stationId.Value
+                || (i.StationId == null && i.Weighing != null && i.Weighing.StationId == stationId.Value));
         if (dateFrom.HasValue)
         {
             var from = DateTime.SpecifyKind(dateFrom.Value, DateTimeKind.Utc);
